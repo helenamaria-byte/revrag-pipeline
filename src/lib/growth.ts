@@ -20,6 +20,8 @@ export type GPoint = {
   /** Where the point came from: the growth history step, or a reported scale estimate (the Overview figure). */
   origin?: "growth" | "estimate";
   source_title?: string | null;
+  /** Other sourced figures for the same metric, scope and year that disagree with this one (shown, not used). */
+  alt?: GPoint[];
 };
 
 export type CagrResult = {
@@ -113,16 +115,27 @@ export function pointsFromEstimates(
 /** Merge growth points with estimate-derived points: one point per (metric, scope, year); the sourced growth point wins a tie. */
 export function mergePoints(growth: GPoint[], fromEstimates: GPoint[]): GPoint[] {
   const key = (p: GPoint) => `${metricOf(p)}|${scopeOf(p)}|${p.year}`;
-  const seen = new Set(growth.filter((p) => !p.is_projection).map(key));
-  const extra: GPoint[] = [];
-  // several estimates in one year (quarterly figures): keep the latest label, e.g. "Q4 FY 2026" over "Q1 FY 2026"
+  // One point per (metric, scope, year). The reported scale estimate (the Overview / Evidence figure) wins over a
+  // growth-history point for the same year, so both tabs show the same number; several estimates in one year
+  // (quarterly figures) keep the latest label. A different value from another source is kept on `alt`, never dropped.
+  const byKey = new Map<string, GPoint>();
   const sorted = [...fromEstimates].sort((a, b) => String(b.as_of ?? "").localeCompare(String(a.as_of ?? "")));
-  for (const p of sorted) {
-    if (seen.has(key(p))) continue;
-    seen.add(key(p));
-    extra.push(p);
+  for (const p of sorted) if (!byKey.has(key(p))) byKey.set(key(p), p);
+  for (const p of growth.filter((g) => !g.is_projection)) {
+    const k = key(p);
+    const kept = byKey.get(k);
+    if (!kept) {
+      byKey.set(k, p);
+      continue;
+    }
+    const a = Number(kept.value_numeric);
+    const b = Number(p.value_numeric);
+    // same figure (within 10%) from the growth step is a duplicate; a different one is a disagreement to show
+    if (Number.isFinite(a) && Number.isFinite(b) && a > 0 && b > 0 && Math.max(a, b) / Math.min(a, b) > 1.1) {
+      byKey.set(k, { ...kept, alt: [...(kept.alt ?? []), p] });
+    }
   }
-  return [...growth, ...extra];
+  return [...byKey.values()];
 }
 
 /** Years ahead projected from the latest sourced point of the primary company-wide series. */

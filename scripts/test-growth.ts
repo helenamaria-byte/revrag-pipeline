@@ -47,7 +47,21 @@ check("customers never become MTU", metricOf({ metric: "customers", method_note:
   check("navi: MAU company series is primary and listed first", series[0] === mau && mau.primary, series.map((s) => s.key));
   check("navi: MAU series = 2024, 2025, 2026 (the Overview's 50M is the 2026 point)", mau.points.map((p) => p.year).join() === "2024,2025,2026" && Number(mau.points[2].value_numeric) === 50e6, mau.points);
   check("navi: 2026 point keeps its date and source", mau.points[2].as_of === "2026-07" && mau.points[2].source_url === "https://example.org/c" && mau.points[2].origin === "estimate", mau.points[2]);
-  check("navi: one point per year (2025 growth row wins over the same-year estimate)", mau.points.filter((p) => p.year === 2025).length === 1 && mau.points[1].origin === "growth", mau.points);
+  check("navi: one point per year (the Overview's reported estimate wins over a same-year growth row)", mau.points.filter((p) => p.year === 2025).length === 1 && mau.points[1].origin === "estimate", mau.points);
+  {
+    const conflict = buildGrowthSeries(
+      [{ year: 2026, metric: "MAU", value_numeric: 21e6, source_url: "https://example.org/care", confidence: "medium" }],
+      [{ year: 2026, metric: "MAU", value_numeric: 50e6, as_of: "2026-07", source_url: "https://example.org/c", confidence: "high", origin: "estimate" }],
+      2026,
+    ).find((s) => s.metric === "MAU")!;
+    check("conflict: the Overview figure is used and the disagreeing source is kept on alt", conflict.points.length === 1 && Number(conflict.points[0].value_numeric) === 50e6 && conflict.points[0].alt?.length === 1 && Number(conflict.points[0].alt[0].value_numeric) === 21e6, conflict.points);
+    const same = buildGrowthSeries(
+      [{ year: 2026, metric: "MAU", value_numeric: 49e6, source_url: "https://example.org/x" }],
+      [{ year: 2026, metric: "MAU", value_numeric: 50e6, as_of: "2026-07", source_url: "https://example.org/c", origin: "estimate" }],
+      2026,
+    ).find((s) => s.metric === "MAU")!;
+    check("conflict: figures within 10% are duplicates, not a disagreement", !same.points[0].alt, same.points);
+  }
   check("navi: span label is 2-yr CAGR 2024→2026, never 3-yr", mau.span_label === "2-yr CAGR 2024→2026", mau.span_label);
   check("navi: CAGR 10M → 50M over 2 years ≈ 123.6%", near(mau.cagr!, Math.sqrt(5) - 1), mau.cagr);
   check("navi: stored projection ignored; projections start from the 2026 point", mau.projections.length === 2 && mau.projections.every((p) => p.base_year === 2026) && !series.some((s) => s.points.some((p) => p.is_projection)), mau.projections);

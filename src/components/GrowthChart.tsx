@@ -125,6 +125,13 @@ function PointRow({ p }: { p: GPoint }) {
       <td className="py-1.5 text-xs">
         {p.source_url ? <ExtLink href={p.source_url}>{p.source_title ?? undefined}</ExtLink> : <span className="text-gray-400">no link</span>}
         {p.method_note && <div className="text-gray-500">{p.method_note}</div>}
+        {p.alt?.map((a, i) => (
+          <div key={i} className="mt-1 rounded-lg bg-amber-50 px-2 py-1 text-amber-800">
+            Sources disagree: {a.source_url ? <ExtLink href={a.source_url}>{a.source_title ?? undefined}</ExtLink> : "another source"} reports{" "}
+            <span className="font-semibold">{num(a.value_numeric) != null ? fmt(Number(num(a.value_numeric))) : "—"}</span> for {a.year}
+            {a.as_of ? ` (${a.as_of})` : ""}. The figure above is the one used on Overview; check both before quoting.
+          </div>
+        ))}
       </td>
     </tr>
   );
