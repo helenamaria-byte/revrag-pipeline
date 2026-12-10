@@ -112,10 +112,13 @@ async function stepApps(c: Company) {
   await q(`DELETE FROM scale_estimates WHERE company_id=$1 AND proxy_type IN ('install_band','ratings_volume','chart_rank')`, [c.id]);
   for (const f of found) {
     if (!f.app) continue;
+    // only one verified app per store per company: un-verify a previously matched, different app
+    await q(`UPDATE apps SET verified_match=false WHERE company_id=$1 AND store=$2 AND store_id<>$3`, [c.id, f.store, f.app.id]);
     const appRow = await one<{ id: number }>(
       `INSERT INTO apps(company_id, store, store_id, title, developer, url, verified_match, match_note)
        VALUES ($1,$2,$3,$4,$5,$6,true,$7)
-       ON CONFLICT (company_id, store, store_id) DO UPDATE SET title=EXCLUDED.title, developer=EXCLUDED.developer, url=EXCLUDED.url
+       ON CONFLICT (company_id, store, store_id) DO UPDATE SET title=EXCLUDED.title, developer=EXCLUDED.developer, url=EXCLUDED.url,
+         verified_match=true, match_note=EXCLUDED.match_note
        RETURNING id`,
       [c.id, f.store, f.app.id, f.app.title, f.app.developer, f.app.url, f.app.note],
     );

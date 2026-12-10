@@ -43,7 +43,9 @@ export async function waybackInstallHistory(appId: string, years: number[]): Pro
     try {
       const cdx = `https://web.archive.org/cdx/search/cdx?url=${encodeURIComponent(target)}&output=json&from=${year}0101&to=${year}1231&filter=statuscode:200&limit=1`;
       const res = await timedFetch(cdx);
-      const rows = (await res.json()) as string[][];
+      const text = await res.text();
+      if (!res.ok || !text.trim().startsWith("[")) break; // archive offline or rate-limiting: stop, don't retry each year
+      const rows = JSON.parse(text) as string[][];
       if (!rows || rows.length < 2) continue;
       const [, ts, original] = [rows[1][0], rows[1][1], rows[1][2]];
       const snapUrl = `https://web.archive.org/web/${ts}/${original}`;

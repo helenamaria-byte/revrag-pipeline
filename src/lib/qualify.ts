@@ -69,6 +69,17 @@ export function decide(
     };
   }
 
+  // 1b. DAU without MAU: monthly actives are always ≥ daily actives, so DAU ≥ bar implies MAU ≥ bar.
+  if (dau && Number(dau.value_numeric) >= bar) {
+    return {
+      verdict: "pass",
+      reason: `${fmt(Number(dau.value_numeric))} DAU (${dau.proxy_type.replace("_", " ")}, as of ${dau.as_of ?? "n/a"}); MAU is at least DAU, so it clears the ${fmt(bar)} bar.${rankNote}`,
+      confidence: inTop ? bump(dau.confidence) : dau.confidence,
+      best_estimate_id: dau.id,
+      stickiness,
+    };
+  }
+
   // 2. Store proxies. Install band is cumulative downloads, so we need ~10x the bar to call it likely.
   const installs = s.play_min_installs;
   const iosStrong = (s.ios_ratings ?? 0) >= 50_000;
@@ -94,6 +105,15 @@ export function decide(
         stickiness,
       };
     }
+    if (installs >= bar && usersSupport) {
+      return {
+        verdict: "pass",
+        reason: `Play Store shows ${s.play_band} installs and ${fmt(Number(usersEst!.value_numeric))} reported ${usersEst!.metric} (≥ 5× the bar), so ≥ ${fmt(bar)} MAU is likely (proxy, not a measured figure).${rankNote}`,
+        confidence: "low",
+        best_estimate_id: usersEst!.id,
+        stickiness,
+      };
+    }
     if (installs >= bar) {
       return {
         verdict: "needs_review",
@@ -112,6 +132,16 @@ export function decide(
     };
   }
 
+  if (s.ios_ratings != null && s.ios_ratings > 0) {
+    return {
+      verdict: "needs_review",
+      reason: `Only an App Store app was found (${fmt(s.ios_ratings)} ratings). iOS does not publish install counts, so scale cannot be judged without a reported figure.${rankNote}`,
+      confidence: "low",
+      best_estimate_id: estimates.find((e) => e.proxy_type === "ratings_volume")?.id ?? null,
+      stickiness,
+    };
+  }
+
   if (usersSupport) {
     return {
       verdict: "needs_review",
@@ -124,7 +154,7 @@ export function decide(
 
   return {
     verdict: "fail_no_data",
-    reason: "No public data found: no verified store app and no sourced MAU/user figure.",
+    reason: "No public data found: no matched store app with usable figures and no sourced MAU/DAU/user figure.",
     confidence: null,
     best_estimate_id: null,
     stickiness,

@@ -112,7 +112,8 @@ export async function generate(prompt: string): Promise<string> {
  * Stronger check used for every stored claim:
  *  - exact grounded URL → keep;
  *  - same domain as a grounded source → fetch the cited URL; drop it on 404/410, keep it if it loads
- *    (403/429 from bot-blocking sites counts as "exists"), fall back to the grounded URL on network errors;
+ *    (403/429 from bot-blocking sites counts as "exists"); on a network error keep the cited URL (its domain
+ *    was grounded) rather than swapping in a different page that may not contain the claim;
  *  - otherwise → discard (null).
  */
 export async function verifySource(
@@ -138,7 +139,7 @@ export async function verifySource(
     if (res.status === 404 || res.status === 410) return null;
     return claimUrl;
   } catch {
-    return grounded.url;
+    return claimUrl;
   }
 }
 
