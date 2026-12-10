@@ -11,6 +11,7 @@ const LINKS = [
   { href: "/pipeline", label: "Pipeline" },
   { href: "/alerts", label: "Alerts" },
   { href: "/icp", label: "ICP" },
+  { href: "/pitch", label: "Pitch kit" },
 ];
 
 export function Nav() {
