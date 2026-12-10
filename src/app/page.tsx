@@ -8,7 +8,9 @@ import { fmt } from "@/lib/qualify";
 import { api, errMsg } from "@/components/api";
 import { TickProgress } from "@/components/TickProgress";
 import { useTickLoop } from "@/components/useTickLoop";
+import type { CompanyRow } from "@/components/types";
 import {
+  ArrowDot,
   Card,
   Chip,
   Empty,
@@ -17,6 +19,8 @@ import {
   Loading,
   Notice,
   PageHeader,
+  ScoreRing,
+  VerdictBadge,
   btnPrimary,
   btnSecondary,
   fmtDateTime,
@@ -78,6 +82,21 @@ export default function Dashboard() {
     }
   }, []);
 
+  const [top, setTop] = useState<CompanyRow[] | null>(null);
+  const loadTop = useCallback(async () => {
+    try {
+      const r = await api<{ companies: CompanyRow[] }>("/api/companies");
+      setTop(
+        (r.companies ?? [])
+          .filter((c) => c.score_total != null)
+          .sort((a, b) => (b.score_total ?? 0) - (a.score_total ?? 0))
+          .slice(0, 5),
+      );
+    } catch {
+      setTop([]);
+    }
+  }, []);
+
   const loadJobs = useCallback(async () => {
     try {
       setJobs(await api<PipelineStatus>("/api/pipeline/status"));
@@ -90,7 +109,8 @@ export default function Dashboard() {
   const refresh = useCallback(() => {
     void loadStatus();
     void loadJobs();
-  }, [loadStatus, loadJobs]);
+    void loadTop();
+  }, [loadStatus, loadJobs, loadTop]);
 
   const loop = useTickLoop(refresh);
 
@@ -193,6 +213,54 @@ export default function Dashboard() {
         }
       />
 
+      {/* KPIs */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Kpi hero label="Passed" value={counts?.pass} hint={counts ? `of ${counts.companies.toLocaleString("en-IN")} companies` : undefined} href="/shortlist" />
+        <Kpi label="Needs review" value={counts?.needs_review} hint="Borderline or low-confidence evidence" href="/shortlist" />
+        <Kpi
+          label="Rejected / No data"
+          value={counts ? counts.fail_below_bar + counts.fail_no_data : undefined}
+          hint={counts ? `${counts.fail_below_bar} below bar · ${counts.fail_no_data} no public data` : undefined}
+          href="/rejected"
+        />
+        <Kpi label="Drafts awaiting review" value={counts?.drafts_pending} hint="Nothing is sent automatically" href="/shortlist" />
+      </div>
+
+      <Card
+        title="Top accounts"
+        actions={
+          <Link href="/companies" className="text-xs font-medium text-brand-700 hover:underline">
+            View all companies →
+          </Link>
+        }
+      >
+        {!top ? (
+          <Loading />
+        ) : top.length === 0 ? (
+          <Empty title="No scored companies yet">Run the pipeline; scored companies show up here.</Empty>
+        ) : (
+          <ul className="divide-y divide-gray-100">
+            {top.map((c, i) => (
+              <li key={c.id}>
+                <Link href={`/company/${c.id}`} className="group flex items-center gap-4 rounded-2xl px-2 py-3 transition hover:bg-gray-50">
+                  <span className="w-5 text-sm font-semibold text-gray-400">{i + 1}</span>
+                  <ScoreRing value={c.score_total} size={40} stroke={4} />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium text-gray-900 group-hover:text-brand-800">{c.name}</div>
+                    <div className="text-xs text-gray-500">
+                      {segmentLabel(c.segment)}
+                      {c.mau_value != null && <> · {fmt(c.mau_value)} {c.mau_metric ?? "scale"}</>}
+                    </div>
+                  </div>
+                  <VerdictBadge verdict={c.verdict} />
+                  <ArrowDot />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+
       {/* Health */}
       <Card title="System status">
         {statusLoading && !status && !statusErr ? (
@@ -207,10 +275,10 @@ export default function Dashboard() {
                   <span
                     key={k}
                     className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium ${
-                      ok ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-gray-200 bg-gray-50 text-gray-600"
+                      ok ? "border-brand-200 bg-brand-50 text-brand-800" : "border-gray-200 bg-gray-50 text-gray-600"
                     }`}
                   >
-                    <span className={`h-1.5 w-1.5 rounded-full ${ok ? "bg-emerald-500" : "bg-gray-400"}`} />
+                    <span className={`h-1.5 w-1.5 rounded-full ${ok ? "bg-brand-600" : "bg-gray-400"}`} />
                     {label}: {ok ? "configured" : "not configured"}
                   </span>
                 );
@@ -239,16 +307,6 @@ export default function Dashboard() {
           </>
         )}
       </Card>
-
-      {/* KPIs */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        <Kpi label="Companies" value={counts?.companies} />
-        <Kpi label="Passed" value={counts?.pass} tone="green" href="/shortlist" />
-        <Kpi label="Needs review" value={counts?.needs_review} tone="amber" href="/shortlist" />
-        <Kpi label="Rejected (below bar)" value={counts?.fail_below_bar} tone="red" href="/rejected" />
-        <Kpi label="No public data" value={counts?.fail_no_data} href="/rejected" />
-        <Kpi label="Drafts awaiting review" value={counts?.drafts_pending} tone="indigo" href="/shortlist" />
-      </div>
 
       <div className="grid gap-6 lg:grid-cols-3">
         <Card title="Run the pipeline" className="lg:col-span-2">
@@ -425,14 +483,22 @@ export default function Dashboard() {
   );
 }
 
-function Kpi({ label, value, tone, href }: { label: string; value: number | undefined; tone?: "green" | "amber" | "red" | "indigo"; href?: string }) {
-  const accent = { green: "text-emerald-700", amber: "text-amber-700", red: "text-red-700", indigo: "text-indigo-700" }[tone ?? "green"];
-  const inner = (
-    <div className="h-full rounded-lg border border-gray-200 bg-white p-4 shadow-xs transition hover:border-gray-300">
-      <div className="text-xs font-medium text-gray-500">{label}</div>
-      <div className={`mt-1 text-2xl font-semibold ${tone ? accent : "text-gray-900"}`}>{value == null ? "—" : value.toLocaleString("en-IN")}</div>
-    </div>
+function Kpi({ label, value, hint, href, hero = false }: { label: string; value: number | undefined; hint?: string; href: string; hero?: boolean }) {
+  return (
+    <Link
+      href={href}
+      className={`group flex h-full flex-col justify-between gap-6 rounded-3xl p-5 transition hover:-translate-y-0.5 hover:shadow-md ${
+        hero ? "hero-tile text-white shadow-md" : "border border-gray-200/70 bg-white shadow-xs"
+      }`}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <span className={`text-sm font-medium ${hero ? "text-white/90" : "text-gray-700"}`}>{label}</span>
+        <ArrowDot dark={hero} />
+      </div>
+      <div>
+        <div className={`text-4xl font-semibold tracking-tight ${hero ? "text-white" : "text-gray-900"}`}>{value == null ? "—" : value.toLocaleString("en-IN")}</div>
+        {hint && <div className={`mt-2 text-xs ${hero ? "text-brand-100" : "text-gray-500"}`}>{hint}</div>}
+      </div>
+    </Link>
   );
-  return href ? <Link href={href}>{inner}</Link> : inner;
 }
-

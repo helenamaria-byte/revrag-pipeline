@@ -52,7 +52,7 @@ export function computeScore(i: ScoreInput) {
   // Buying signals: strongest recent signal, weighted by recency (90 days = full).
   const strength: Record<string, number> = {
     funding: 1, app_launch: 1, cx_hiring: 1, leadership_hire: 0.9, regulatory: 0.7,
-    rating_drop: 0.8, partnership: 0.7, expansion: 0.8, other: 0.4,
+    rating_drop: 0.8, cx_pain: 0.9, partnership: 0.7, expansion: 0.8, other: 0.4,
   };
   let sig = 0;
   for (const s of i.signals) {

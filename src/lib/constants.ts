@@ -37,7 +37,7 @@ export const PIPELINE_STAGES = [
   "disqualified",
 ] as const;
 
-export const STEPS = ["apps", "scale", "qualify", "growth", "news", "contacts", "score", "draft"] as const;
+export const STEPS = ["apps", "scale", "qualify", "growth", "news", "contacts", "feedback", "score", "draft"] as const;
 export type Step = (typeof STEPS)[number];
 
 /** Seed list: real company names only. App IDs are resolved live from the stores, never hardcoded. */

@@ -1,76 +1,168 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useState, type FormEvent } from "react";
+import { Icon } from "./icons";
 
-const LINKS = [
-  { href: "/", label: "Dashboard" },
-  { href: "/shortlist", label: "Shortlist" },
-  { href: "/rejected", label: "Rejected" },
-  { href: "/pipeline", label: "Pipeline" },
-  { href: "/alerts", label: "Alerts" },
-  { href: "/icp", label: "ICP" },
-  { href: "/pitch", label: "Pitch kit" },
+const MENU = [
+  { href: "/", label: "Dashboard", icon: "dashboard" },
+  { href: "/companies", label: "Companies", icon: "companies" },
+  { href: "/shortlist", label: "Shortlist", icon: "star" },
+  { href: "/rejected", label: "Rejected", icon: "x" },
+  { href: "/pipeline", label: "Pipeline", icon: "pipeline" },
+  { href: "/alerts", label: "Alerts", icon: "bell" },
+  { href: "/icp", label: "ICP", icon: "target" },
 ];
 
-export function Nav() {
+const GENERAL = [
+  { href: "/pitch", label: "Pitch kit", icon: "pitch" },
+  { href: "/jtbd", label: "Job to be done", icon: "bulb" },
+  { href: "/api/export", label: "Download CSV", icon: "download", external: true },
+];
+
+function isActive(pathname: string, href: string) {
+  return href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
+}
+
+function NavItem({ item, pathname, onClick }: { item: { href: string; label: string; icon: string; external?: boolean }; pathname: string; onClick?: () => void }) {
+  const active = !item.external && isActive(pathname, item.href);
+  const cls = `group relative flex items-center gap-3 rounded-xl px-3 py-2 text-sm transition ${
+    active ? "bg-brand-50 font-semibold text-brand-800" : "font-medium text-gray-500 hover:bg-gray-50 hover:text-gray-900"
+  }`;
+  const inner = (
+    <>
+      {active && <span className="absolute -left-4 top-1.5 bottom-1.5 w-1 rounded-r-full bg-brand-700" />}
+      <Icon name={item.icon} className={`h-[18px] w-[18px] ${active ? "text-brand-700" : "text-gray-400 group-hover:text-gray-600"}`} />
+      {item.label}
+    </>
+  );
+  if (item.external) {
+    return (
+      <a href={item.href} className={cls} title="Download CSV (HubSpot-ready)" onClick={onClick}>
+        {inner}
+      </a>
+    );
+  }
+  return (
+    <Link href={item.href} className={cls} onClick={onClick}>
+      {inner}
+    </Link>
+  );
+}
+
+function Brand() {
+  return (
+    <Link href="/" className="flex items-center gap-2.5 px-1">
+      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-brand-800 text-sm font-bold text-white shadow-sm">
+        <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" aria-hidden="true">
+          <path d="M5 7h14l-5 6v5l-4 2v-7z" />
+        </svg>
+      </span>
+      <span className="leading-tight">
+        <span className="block text-[15px] font-semibold text-gray-900">Pipeline-in-a-Box</span>
+        <span className="block text-xs text-gray-400">RevRag</span>
+      </span>
+    </Link>
+  );
+}
+
+function NavSections({ pathname, onClick }: { pathname: string; onClick?: () => void }) {
+  return (
+    <>
+      <div className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-wider text-gray-400">Menu</div>
+      <nav className="space-y-0.5">
+        {MENU.map((l) => (
+          <NavItem key={l.href} item={l} pathname={pathname} onClick={onClick} />
+        ))}
+      </nav>
+      <div className="px-3 pb-2 pt-6 text-[11px] font-semibold uppercase tracking-wider text-gray-400">General</div>
+      <nav className="space-y-0.5">
+        {GENERAL.map((l) => (
+          <NavItem key={l.href} item={l} pathname={pathname} onClick={onClick} />
+        ))}
+      </nav>
+    </>
+  );
+}
+
+/** Fixed left sidebar (md and up). */
+export function Sidebar() {
   const pathname = usePathname() ?? "/";
-  const [busy, setBusy] = useState(false);
+  if (pathname.startsWith("/login")) return null;
+  return (
+    <aside className="fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-gray-200/70 bg-white px-4 py-6 md:flex">
+      <Brand />
+      <div className="mt-8 flex-1 overflow-y-auto">
+        <NavSections pathname={pathname} />
+      </div>
+      <div className="mt-4 rounded-2xl bg-brand-800 p-4 text-white">
+        <div className="text-sm font-semibold">Human in the loop</div>
+        <p className="mt-1 text-xs text-brand-100">Every draft needs review. Nothing is sent automatically.</p>
+      </div>
+    </aside>
+  );
+}
+
+/** Top bar inside the content area: page search plus the mobile menu. */
+export function TopBar() {
+  const pathname = usePathname() ?? "/";
+  const router = useRouter();
+  const params = useSearchParams();
+  const [open, setOpen] = useState(false);
+  const onCompanies = pathname === "/companies";
+  const q = onCompanies ? (params?.get("q") ?? "") : "";
+  const [draft, setDraft] = useState("");
   if (pathname.startsWith("/login")) return null;
 
-  async function logout() {
-    setBusy(true);
-    try {
-      await fetch("/api/logout", { method: "POST" });
-    } catch {
-      // ignore: we navigate to /login regardless
+  function onChange(v: string) {
+    if (onCompanies) {
+      const sp = new URLSearchParams(params?.toString() ?? "");
+      if (v) sp.set("q", v);
+      else sp.delete("q");
+      router.replace(`/companies${sp.toString() ? `?${sp}` : ""}`, { scroll: false });
+    } else {
+      setDraft(v);
     }
-    window.location.href = "/login";
+  }
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!onCompanies) router.push(`/companies${draft.trim() ? `?q=${encodeURIComponent(draft.trim())}` : ""}`);
   }
 
   return (
-    <header className="sticky top-0 z-20 border-b border-gray-200 bg-white/95 backdrop-blur">
-      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
-        <Link href="/" className="flex items-center gap-2">
-          <span className="flex h-7 w-7 items-center justify-center rounded-md bg-indigo-600 text-xs font-bold text-white">RR</span>
-          <span className="text-sm font-semibold text-gray-900">
-            Pipeline-in-a-Box <span className="font-normal text-gray-400">· RevRag</span>
-          </span>
-        </Link>
-        <nav className="flex flex-1 flex-wrap items-center gap-1">
-          {LINKS.map((l) => {
-            const active = l.href === "/" ? pathname === "/" : pathname.startsWith(l.href);
-            return (
-              <Link
-                key={l.href}
-                href={l.href}
-                className={`rounded-md px-2.5 py-1.5 text-sm font-medium transition ${
-                  active ? "bg-indigo-50 text-indigo-700" : "text-gray-600 hover:bg-gray-100 hover:text-gray-900"
-                }`}
-              >
-                {l.label}
-              </Link>
-            );
-          })}
-        </nav>
-        <div className="flex items-center gap-2">
-          <a
-            href="/api/export"
-            className="rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
-            title="Download CSV (HubSpot-ready)"
-          >
-            Export CSV
-          </a>
-          <button
-            onClick={logout}
-            disabled={busy}
-            className="rounded-md px-2.5 py-1.5 text-sm font-medium text-gray-600 hover:bg-gray-100 disabled:opacity-50"
-          >
-            {busy ? "Logging out…" : "Logout"}
-          </button>
-        </div>
+    <header className="sticky top-0 z-20 bg-app/90 backdrop-blur">
+      <div className="mx-auto flex w-full max-w-[1400px] items-center gap-3 px-4 py-4 md:px-8">
+        <button
+          type="button"
+          className="flex h-10 w-10 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-700 md:hidden"
+          onClick={() => setOpen((o) => !o)}
+          aria-label="Menu"
+        >
+          <Icon name="menu" className="h-5 w-5" />
+        </button>
+        <span className="text-sm font-semibold text-gray-900 md:hidden">Pipeline-in-a-Box</span>
+        <form onSubmit={submit} className="ml-auto flex w-full max-w-md items-center gap-2 rounded-full border border-gray-200 bg-white px-4 py-2 shadow-xs md:ml-0">
+          <Icon name="search" className="h-4 w-4 text-gray-400" />
+          <input
+            className="w-full bg-transparent text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none"
+            placeholder={onCompanies ? "Search companies…" : "Search companies (Enter)…"}
+            value={onCompanies ? q : draft}
+            onChange={(e) => onChange(e.target.value)}
+          />
+        </form>
       </div>
+      {open && (
+        <div className="border-y border-gray-200 bg-white px-4 py-4 md:hidden">
+          <NavSections pathname={pathname} onClick={() => setOpen(false)} />
+        </div>
+      )}
     </header>
   );
+}
+
+/** Back-compat: the old single top nav. */
+export function Nav() {
+  return <TopBar />;
 }

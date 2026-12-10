@@ -35,6 +35,28 @@ export type CompanyRow = {
   score_breakdown: Record<string, number> | null;
   draft_status: string | null;
   stage: string | null;
+  contacts_count?: number | null;
+  top_pain?: { theme: string; label: string; share: number } | null;
+  low_star_share?: number | null;
+  avg_stars?: number | null;
+};
+
+export type FeedbackTheme = {
+  theme: string;
+  label: string;
+  count: number;
+  share: number;
+  examples?: { text: string; date: string | null; stars: number | null }[] | null;
+};
+
+export type Feedback = {
+  sample: number;
+  avg_stars: number | null;
+  star_dist: Record<string, number> | null;
+  low_star_share: number | null;
+  themes: FeedbackTheme[] | null;
+  source_url: string | null;
+  captured_at: string | null;
 };
 
 export type Snapshot = {
@@ -132,7 +154,10 @@ export type CompanyDetail = {
     linkedin_url: string | null;
     public_activity_note: string | null;
     confidence: Conf | null;
+    source_type?: "search" | "article" | string | null;
+    evidence?: string | null;
   }[];
+  feedback?: Feedback | null;
   score: { total: number; breakdown: { parts: Record<string, number>; weights: Record<string, number> } | null } | null;
   drafts: Draft[];
   pipeline: { stage: string; owner: string | null; notes: string | null } | null;

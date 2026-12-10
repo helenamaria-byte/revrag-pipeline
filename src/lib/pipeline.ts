@@ -7,6 +7,8 @@ import { cagrFromPoints } from "./growth";
 import { waybackInstallHistory } from "./wayback";
 import { DEFAULT_ICP, Icp, Step, segmentLabel } from "./constants";
 import { REVRAG } from "@/config/revrag";
+import { contactsFromArticles } from "./crawl";
+import { computeFeedback, topRevragPain } from "./feedback";
 
 type Company = { id: number; name: string; aliases: string[]; segment: string };
 type Job = { id: number; run_id: number | null; company_id: number; step: Step; attempts: number };
@@ -34,11 +36,11 @@ async function runIcp(runId: number | null): Promise<Icp> {
 }
 
 /**
- * Step graph: apps → scale → qualify → (growth ‖ news ‖ contacts) → score → draft.
+ * Step graph: apps → scale → qualify → (growth ‖ news ‖ contacts ‖ feedback) → score → draft.
  * The three research steps are independent, so they run in parallel on different workers;
  * score is enqueued once (unique index jobs_join_once) when the last of them finishes.
  */
-const PARALLEL: Step[] = ["growth", "news", "contacts"];
+const PARALLEL: Step[] = ["growth", "news", "contacts", "feedback"];
 
 async function enqueueNext(job: Job, companyId: number) {
   const ins = (step: Step) =>
@@ -412,7 +414,7 @@ If a public LinkedIn profile URL or a public post/article by the person appears 
 Return ONLY JSON: {"contacts":[{"full_name":"...","title":"...","persona":"digital|cx|collections|marketing|product|cxo","source_url":"https://...","source_date":"YYYY-MM","linkedin_url":"","public_activity_note":"","public_activity_url":""}]}
 If nobody can be found, return {"contacts":[]}.`,
   );
-  await q(`DELETE FROM contacts WHERE company_id=$1`, [c.id]);
+  await q(`DELETE FROM contacts WHERE company_id=$1 AND source_type='search'`, [c.id]);
   const personas = ["digital", "cx", "collections", "marketing", "product", "cxo"];
   for (const p of (data?.contacts ?? []).slice(0, 3)) {
     if (!p.full_name || !p.title || p.full_name.split(/\s+/).length < 2) continue;
@@ -424,11 +426,18 @@ If nobody can be found, return {"contacts":[]}.`,
     const conf: Confidence = y && y >= THIS_YEAR - 1 ? "medium" : "low";
     await q(
       `INSERT INTO contacts(company_id, full_name, title, persona, source_url, source_date, linkedin_url, public_activity_note, confidence)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (company_id, full_name) DO NOTHING`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`,
       [c.id, p.full_name.trim(), p.title.trim(), personas.includes(p.persona ?? "") ? p.persona : "cxo", url, p.source_date ?? null,
        li, actUrl && p.public_activity_note ? `${p.public_activity_note} (${actUrl})` : null, conf],
     );
   }
+  // people named in the company's own news coverage (name + title verified in the fetched article text)
+  await contactsFromArticles(c).catch(() => null);
+}
+
+/** Step 6b: Google Play review feedback — star stats + pain themes of recent 1–2★ reviews. */
+async function stepFeedback(c: Company) {
+  await computeFeedback(c.id);
 }
 
 /** Step 7: explainable 0–100 fit score. */
@@ -505,10 +514,18 @@ async function stepDraft(c: Company) {
   );
   if (ql) insights.push({ label: "Company scale", text: ql.reason, source_url: ql.source_url });
   const sig = await one<{ type: string; summary: string; url: string }>(
-    `SELECT type, summary, url FROM signals WHERE company_id=$1 ORDER BY COALESCE(event_date, detected_at::date::text) DESC LIMIT 1`,
+    `SELECT type, summary, url FROM signals WHERE company_id=$1 AND type<>'cx_pain' ORDER BY COALESCE(event_date, detected_at::date::text) DESC LIMIT 1`,
     [c.id],
   );
   if (sig) insights.push({ label: `Signal (${sig.type.replace("_", " ")})`, text: sig.summary, source_url: sig.url });
+  const pain = await topRevragPain(c.id).catch(() => null);
+  if (pain) {
+    insights.push({
+      label: "Company insight (Play reviews)",
+      text: `${Math.round(pain.share * 100)}% of ${c.name}'s recent 1–2 star Google Play reviews that we classified mention ${pain.phrase}.`,
+      source_url: pain.source_url,
+    });
+  }
   const contact = await one<{ id: number; full_name: string; title: string }>(
     `SELECT id, full_name, title FROM contacts WHERE company_id=$1
      ORDER BY array_position(ARRAY['digital','cx','product','marketing','collections','cxo'], persona), id LIMIT 1`,
@@ -534,7 +551,7 @@ Return ONLY JSON: {"subject":"...","body":"..."}`,
   await q(`UPDATE pipeline SET stage='ready_to_contact', updated_at=now() WHERE company_id=$1 AND stage IN ('new','qualified','researching')`, [c.id]);
 }
 
-export { stepApps, stepQualify, stepScore };
+export { stepApps, stepQualify, stepScore, stepFeedback };
 
 const STEP_FNS: Record<Step, (c: Company, icp: Icp) => Promise<void | "stop">> = {
   apps: stepApps,
@@ -543,6 +560,7 @@ const STEP_FNS: Record<Step, (c: Company, icp: Icp) => Promise<void | "stop">> =
   growth: stepGrowth,
   news: stepNews,
   contacts: stepContacts,
+  feedback: stepFeedback,
   score: stepScore,
   draft: stepDraft,
 };

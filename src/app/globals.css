@@ -1,8 +1,36 @@
 @import "tailwindcss";
 
 @theme inline {
-  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+}
+
+/*
+ * Brand palette. Older pages use `indigo-*` utilities for accents; remapping the
+ * indigo scale to deep green restyles them without touching their markup.
+ */
+@theme {
+  --color-brand-50: #f0f7f2;
+  --color-brand-100: #dcefe2;
+  --color-brand-200: #b9dfc6;
+  --color-brand-300: #8cc7a3;
+  --color-brand-500: #2f9461;
+  --color-brand-600: #1f7a4d;
+  --color-brand-700: #166534;
+  --color-brand-800: #14532d;
+  --color-brand-900: #0f3d22;
+  --color-app: #f4f5f4;
+
+  --color-indigo-50: #f0f7f2;
+  --color-indigo-100: #dcefe2;
+  --color-indigo-200: #b9dfc6;
+  --color-indigo-300: #8cc7a3;
+  --color-indigo-400: #5aad7f;
+  --color-indigo-500: #2f9461;
+  --color-indigo-600: #1f7a4d;
+  --color-indigo-700: #166534;
+  --color-indigo-800: #14532d;
+  --color-indigo-900: #0f3d22;
 }
 
 :root {
@@ -11,9 +39,20 @@
 
 body {
   font-family: var(--font-sans);
+  background: var(--color-app);
 }
 
 /* Numbers line up in tables. */
 table {
   font-variant-numeric: tabular-nums;
+}
+
+/* Soft table styling inside cards. */
+thead th {
+  font-weight: 500;
+  color: #6b7280;
+}
+
+.hero-tile {
+  background: radial-gradient(120% 140% at 100% 0%, #2f9461 0%, #166534 45%, #0f3d22 100%);
 }

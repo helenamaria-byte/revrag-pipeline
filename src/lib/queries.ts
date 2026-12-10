@@ -1,6 +1,8 @@
 import { q, one } from "./db";
 import { cagrFromPoints } from "./growth";
 
+const REVRAG_THEMES_SQL = `ARRAY['onboarding_kyc','support_unresponsive','loan_status_followup','collections_calls']`;
+
 /**
  * Android downloads per month, measured: the change in Google Play's precise cumulative install count
  * between the oldest and newest daily snapshot in the last 35 days, scaled to 30 days.
@@ -43,6 +45,12 @@ export async function listCompanies(filter: { segments?: string[]; verdicts?: st
        rk.rank AS best_rank, rk.chart AS best_rank_chart,
        (SELECT count(*)::int FROM articles a WHERE a.company_id=c.id) AS articles_count,
        ts.top_signal, ct.contact,
+       (SELECT count(*)::int FROM contacts x WHERE x.company_id=c.id) AS contacts_count,
+       ri.low_star_share::float AS low_star_share, ri.avg_stars::float AS avg_stars,
+       (SELECT json_build_object('theme', t->>'theme', 'label', t->>'label', 'share', (t->>'share')::float, 'count', (t->>'count')::int)
+          FROM jsonb_array_elements(ri.themes) t
+          WHERE t->>'theme' = ANY(${REVRAG_THEMES_SQL}) AND (t->>'count')::int > 0
+          ORDER BY (t->>'count')::int DESC LIMIT 1) AS top_pain,
        s.total::float AS score_total, s.breakdown->'parts' AS score_breakdown,
        d.status AS draft_status, d.subject AS draft_subject, d.body AS draft_body,
        p.stage
@@ -62,6 +70,7 @@ export async function listCompanies(filter: { segments?: string[]; verdicts?: st
      LEFT JOIN LATERAL (SELECT json_build_object('full_name', full_name, 'title', title, 'source_url', source_url) AS contact FROM contacts
         WHERE company_id=c.id ORDER BY array_position(ARRAY['digital','cx','product','marketing','collections','cxo'], persona), id LIMIT 1) ct ON true
      LEFT JOIN scores s ON s.company_id=c.id
+     LEFT JOIN review_insights ri ON ri.company_id=c.id
      LEFT JOIN LATERAL (SELECT status, subject, body FROM drafts WHERE company_id=c.id ORDER BY updated_at DESC LIMIT 1) d ON true
      LEFT JOIN pipeline p ON p.company_id=c.id
      ${where.length ? "WHERE " + where.join(" AND ") : ""}
@@ -81,7 +90,7 @@ export async function listCompanies(filter: { segments?: string[]; verdicts?: st
 export async function companyDetail(id: number) {
   const company = await one(`SELECT id, name, segment, aliases, website, description, origin FROM companies WHERE id=$1`, [id]);
   if (!company) return null;
-  const [apps, estimates, qualification, growth, articles, signals, contacts, score, drafts, pipeline, jobs, downloads] = await Promise.all([
+  const [apps, estimates, qualification, growth, articles, signals, contacts, score, drafts, pipeline, jobs, downloads, feedback] = await Promise.all([
     q(
       `SELECT a.id, a.store, a.store_id, a.title, a.developer, a.url, a.verified_match, a.match_note,
          (SELECT row_to_json(x) FROM (SELECT installs_band, min_installs::float, max_installs::float, ratings_count::float, score::float, chart_rank, chart_name, captured_at, source_url
@@ -99,16 +108,22 @@ export async function companyDetail(id: number) {
     q(`SELECT year, metric, value_numeric::float, value_band, source_url, confidence, is_projection, method_note FROM growth_points WHERE company_id=$1 ORDER BY metric, year`, [id]),
     q(`SELECT id, title, url, publisher, published_at, topic, origin FROM articles WHERE company_id=$1 ORDER BY published_at DESC NULLS LAST`, [id]),
     q(`SELECT id, type, summary, url, event_date, detected_at, origin FROM signals WHERE company_id=$1 ORDER BY COALESCE(event_date, detected_at::date::text) DESC`, [id]),
-    q(`SELECT id, full_name, title, persona, source_url, source_date, linkedin_url, public_activity_note, confidence FROM contacts WHERE company_id=$1 ORDER BY id`, [id]),
+    q(`SELECT id, full_name, title, persona, source_url, source_date, linkedin_url, public_activity_note, confidence, source_type, evidence FROM contacts WHERE company_id=$1 ORDER BY id`, [id]),
     one(`SELECT total::float, breakdown FROM scores WHERE company_id=$1`, [id]),
     q(`SELECT id, contact_id, subject, body, insights_used, status, updated_at FROM drafts WHERE company_id=$1 ORDER BY updated_at DESC`, [id]),
     one(`SELECT stage, owner, notes FROM pipeline WHERE company_id=$1`, [id]),
     q(`SELECT DISTINCT ON (step) step, status, error, updated_at FROM jobs WHERE company_id=$1 AND status <> 'cancelled' ORDER BY step, id DESC`, [id]),
     one(DOWNLOADS_SQL("$1"), [id]),
+    one(
+      `SELECT sample, avg_stars::float AS avg_stars, star_dist, low_star_share::float AS low_star_share, themes, source_url, captured_at
+       FROM review_insights WHERE company_id=$1`,
+      [id],
+    ),
   ]);
   return {
     company, apps, estimates, qualification, growth, articles, signals, contacts, score, drafts, pipeline, jobs,
     downloads: downloads ?? null,
+    feedback: feedback ?? null,
     cagr: cagrFromPoints(growth).cagr,
   };
 }
