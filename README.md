@@ -60,9 +60,9 @@ These rules are enforced in code and checked by `npm run verify`.
 - **Nothing is invented.** No MAU, growth figure, company, contact name, title or email address is shown unless it links to a real source URL stored in the database. When nothing is found, the app says `no public data found` or `not found`.
 - **Every metric row** stores its value (or band), proxy type, source URL, source date, confidence (`high` / `medium` / `low`) and a method note.
 - **Proxy priority:** company-reported MAU/DAU (high) → press-reported (medium, low if older than 18 months) → Play install band plus iOS ratings (low to medium) → chart rank (supporting only).
-- **Install-band rule.** Installs are cumulative downloads, not monthly users, so: Play installs ≥ 10× the bar → likely passes; 1×–10× → `needs_review`; below 1× → `fail_below_bar`.
+- **Install-band rule.** Installs are cumulative downloads, not monthly users, so: Play installs ≥ 10× the bar → likely passes; 1×–10× → `needs_review` (a low-confidence pass if reported users are ≥ 5× the bar); below 1× → `fail_below_bar`. A sourced DAU ≥ the bar passes; iOS-only apps go to `needs_review`.
 - **Chart rank never qualifies a company on its own.** A top-100 India Finance rank raises confidence one step and adds score points.
-- **Gemini claims need a grounding citation.** A claim is kept only if its cited URL's domain matches a source Google actually used for grounding, and the stored URL is that real grounded URL (redirects resolved). Anything else is dropped.
+- **Gemini claims need a grounding citation.** A claim is kept only if its cited URL's domain matches a source Google actually used for grounding, and the cited page loads (a 404 drops it). Grounding redirect links are resolved to real URLs. Anything else is dropped.
 - **App matching.** At most one verified app per store per company, and only when the store's developer name matches the company. Package IDs are never hardcoded.
 - **Projections are not sources.** Forecasts (2027, 2028) use `latest × (1 + CAGR)^n`, are stored with `is_projection = true`, are labelled "Projection (CAGR model)" and are drawn dashed.
 - **No LinkedIn scraping.** A LinkedIn URL is stored only if it appears as a public result in grounded search.

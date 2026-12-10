@@ -4,7 +4,7 @@ One line each: the decision, then why. Items marked **USER MUST CHECK** need a h
 
 ## Qualification and scale
 
-- **Install-band rule: Play installs ≥ 10× the bar → likely pass; 1×–10× → needs review; < 1× → fail below bar.** Installs are cumulative downloads, not monthly users, so a 10M+ band is the lowest that makes 1M MAU plausible; anything below the bar cannot reach it even if every install were active.
+- **Install-band rule: Play installs ≥ 10× the bar → likely pass; 1×–10× → needs review (or a low-confidence pass when reported users are ≥ 5× the bar); < 1× → fail below bar.** Installs are cumulative downloads, not monthly users, so a 10M+ band is the lowest that makes 1M MAU plausible; anything below the bar cannot reach it even if every install were active.
 - **Install-band passes start at `low` confidence and go to `medium` with a top-100 rank, ≥ 50K iOS ratings, or reported users/customers ≥ 5× the bar.** A single download proxy is weak; independent evidence earns one step.
 - **A sourced MAU figure always beats store proxies, even when it says "below bar".** A reported number is better evidence than an inferred one.
 - **When several MAU figures exist, the highest-confidence one is used.** Company-reported beats press beats analytics estimates.
@@ -12,12 +12,15 @@ One line each: the decision, then why. Items marked **USER MUST CHECK** need a h
 - **Registered users/customers alone (no store data) can reach `needs_review`, never `pass`.** Registered users are not monthly actives.
 - **No data → `fail_no_data` with "no public data found".** We record the absence instead of estimating.
 - **DAU/MAU stickiness is computed only when both DAU and MAU are sourced.**
+- **A sourced DAU ≥ the bar passes on its own** (monthly actives are always ≥ daily actives).
+- **iOS-only companies go to `needs_review`, not `fail_no_data`.** The App Store publishes no install counts, so ratings alone can't decide scale.
+- **Re-runs keep one verified app per store:** if a different app is matched, the old one is marked unverified (its snapshot history is kept).
 - **The MAU bar is configurable per run (default 1,000,000) and stored with each verdict.** Different campaigns may need different bars.
 
 ## Sources and trust
 
 - **Gemini claims are kept only if the cited URL's domain matches a source Google actually used for grounding.** Ungrounded claims are dropped, not shown.
-- **The stored URL is the real page, not Gemini's text.** Grounding redirect links are resolved to final URLs; if the cited URL is the exact grounded URL it is stored as is; if it is another page on the same grounded domain it is kept only if it loads (404/410 → claim dropped), and falls back to the grounded URL if it cannot be fetched.
+- **The stored URL is the real page, not Gemini's text.** Grounding redirect links are resolved to final URLs; if the cited URL is the exact grounded URL it is stored as is; if it is another page on the same grounded domain it is kept only if it loads (404/410 → claim dropped), and kept as cited if the fetch fails on a network error (its domain was grounded; we don't swap in a different page that may not contain the claim). `npm run verify` re-checks these links.
 - **One verified app per store per company, matched by developer name.** Store search picks the first result whose developer name matches the company name or an alias; package IDs are never hardcoded from memory.
 - **Projections are never sources.** 2027–2028 values use `latest × (1 + CAGR)^n`, are stored with `is_projection = true` and no source URL, labelled "Projection (CAGR model)", drawn dashed, and excluded from CAGR.
 - **CAGR uses the earliest and latest sourced points of the same metric only.** Mixing metrics (installs vs users) would give a meaningless rate.
