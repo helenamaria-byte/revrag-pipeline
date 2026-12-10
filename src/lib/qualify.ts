@@ -1,0 +1,132 @@
+/**
+ * Pass/fail rule against the MAU bar. Pure function so it can be tested and explained.
+ * Rank is complementary: it raises confidence, it never qualifies a company on its own.
+ */
+export type Confidence = "high" | "medium" | "low";
+export type Verdict = "pass" | "fail_below_bar" | "fail_no_data" | "needs_review";
+
+export type EstimateIn = {
+  id: number;
+  metric: string; // MAU | DAU | users | customers | installs
+  value_numeric: number | null;
+  proxy_type: string;
+  confidence: Confidence;
+  as_of: string | null;
+};
+
+export type StoreIn = {
+  play_min_installs: number | null;
+  play_band: string | null;
+  ios_ratings: number | null;
+  best_rank: number | null; // best rank across the 4 India Finance charts
+};
+
+const CONF_ORDER: Record<Confidence, number> = { low: 1, medium: 2, high: 3 };
+const bump = (c: Confidence): Confidence => (c === "low" ? "medium" : "high");
+
+export function fmt(n: number | null | undefined): string {
+  if (n == null) return "—";
+  if (n >= 1e9) return (n / 1e9).toFixed(1).replace(/\.0$/, "") + "B";
+  if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
+  if (n >= 1e3) return (n / 1e3).toFixed(0) + "K";
+  return String(n);
+}
+
+export function decide(
+  bar: number,
+  estimates: EstimateIn[],
+  s: StoreIn,
+  rankTopN = 100,
+): { verdict: Verdict; reason: string; confidence: Confidence | null; best_estimate_id: number | null; stickiness: number | null } {
+  const inTop = s.best_rank != null && s.best_rank <= rankTopN;
+  const rankNote = inTop ? ` Also ranked #${s.best_rank} in an India Finance chart (raises confidence).` : "";
+
+  // 1. Directly reported MAU (company > analytics > press), best confidence first.
+  const mau = estimates
+    .filter((e) => e.metric === "MAU" && e.value_numeric != null)
+    .sort((a, b) => CONF_ORDER[b.confidence] - CONF_ORDER[a.confidence]);
+  const dau = estimates.find((e) => e.metric === "DAU" && e.value_numeric != null);
+  const stickiness = mau[0] && dau ? Number(dau.value_numeric) / Number(mau[0].value_numeric) : null;
+
+  if (mau[0]) {
+    const e = mau[0];
+    const v = Number(e.value_numeric);
+    const conf = inTop ? bump(e.confidence) : e.confidence;
+    if (v >= bar)
+      return {
+        verdict: "pass",
+        reason: `${fmt(v)} MAU (${e.proxy_type.replace("_", " ")}, as of ${e.as_of ?? "n/a"}) clears the ${fmt(bar)} bar.${rankNote}`,
+        confidence: conf,
+        best_estimate_id: e.id,
+        stickiness,
+      };
+    return {
+      verdict: "fail_below_bar",
+      reason: `${fmt(v)} MAU (${e.proxy_type.replace("_", " ")}) is below the ${fmt(bar)} bar.`,
+      confidence: e.confidence,
+      best_estimate_id: e.id,
+      stickiness,
+    };
+  }
+
+  // 2. Store proxies. Install band is cumulative downloads, so we need ~10x the bar to call it likely.
+  const installs = s.play_min_installs;
+  const iosStrong = (s.ios_ratings ?? 0) >= 50_000;
+  const usersEst = estimates
+    .filter((e) => (e.metric === "users" || e.metric === "customers") && e.value_numeric != null)
+    .sort((a, b) => Number(b.value_numeric) - Number(a.value_numeric))[0];
+  const usersSupport = usersEst && Number(usersEst.value_numeric) >= bar * 5;
+  const installEst = estimates.find((e) => e.proxy_type === "install_band");
+
+  if (installs != null) {
+    if (installs >= bar * 10) {
+      let conf: Confidence = "low";
+      if (inTop || iosStrong || usersSupport) conf = "medium";
+      return {
+        verdict: "pass",
+        reason:
+          `No directly reported MAU found. Play Store shows ${s.play_band} installs` +
+          (s.ios_ratings ? ` and ${fmt(s.ios_ratings)} App Store ratings` : "") +
+          (usersSupport ? `; ${fmt(Number(usersEst!.value_numeric))} reported ${usersEst!.metric}` : "") +
+          `, so ≥ ${fmt(bar)} MAU is likely (proxy, not a measured figure).${rankNote}`,
+        confidence: conf,
+        best_estimate_id: installEst?.id ?? null,
+        stickiness,
+      };
+    }
+    if (installs >= bar) {
+      return {
+        verdict: "needs_review",
+        reason: `Play Store shows ${s.play_band} installs: enough downloads, but too few to infer ${fmt(bar)} monthly actives without a reported figure.${rankNote}`,
+        confidence: "low",
+        best_estimate_id: installEst?.id ?? null,
+        stickiness,
+      };
+    }
+    return {
+      verdict: "fail_below_bar",
+      reason: `Play Store shows only ${s.play_band} installs, below the ${fmt(bar)} MAU bar even if every install were active.`,
+      confidence: "medium",
+      best_estimate_id: installEst?.id ?? null,
+      stickiness,
+    };
+  }
+
+  if (usersSupport) {
+    return {
+      verdict: "needs_review",
+      reason: `No app-store install data or MAU found; ${fmt(Number(usersEst!.value_numeric))} reported ${usersEst!.metric} suggests scale, but registered users are not monthly actives.`,
+      confidence: "low",
+      best_estimate_id: usersEst!.id,
+      stickiness,
+    };
+  }
+
+  return {
+    verdict: "fail_no_data",
+    reason: "No public data found: no verified store app and no sourced MAU/user figure.",
+    confidence: null,
+    best_estimate_id: null,
+    stickiness,
+  };
+}

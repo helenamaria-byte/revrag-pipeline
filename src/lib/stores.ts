@@ -1,0 +1,144 @@
+import gplay from "google-play-scraper";
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+import store from "app-store-scraper";
+import { q } from "./db";
+
+export type ChartEntry = { rank: number; id: string; title: string; developer: string };
+
+function norm(s: string) {
+  return (s || "")
+    .toLowerCase()
+    .replace(/\b(ltd|limited|pvt|private|the|inc|llp|co|company|india|technologies|technology|services|financial)\b/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+/** Does the store developer name belong to this company? */
+export function developerMatches(developer: string, names: string[]): boolean {
+  const d = norm(developer);
+  if (!d) return false;
+  return names.some((n) => {
+    const nn = norm(n);
+    if (!nn) return false;
+    if (d.includes(nn) || nn.includes(d)) return true;
+    const first = nn.split(" ")[0];
+    return first.length >= 4 && d.split(" ").includes(first);
+  });
+}
+
+export async function findPlayApp(names: string[]) {
+  for (const term of names.slice(0, 2)) {
+    const res = await gplay.search({ term, country: "in", lang: "en", num: 8 });
+    const hit = res.find((a) => developerMatches(a.developer, names));
+    if (hit) return { id: hit.appId, title: hit.title, developer: hit.developer, url: hit.url };
+  }
+  return null;
+}
+
+export async function findIosApp(names: string[]) {
+  for (const term of names.slice(0, 2)) {
+    const res = await store.search({ term, country: "in", num: 8 });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const hit = res.find((a: any) => developerMatches(a.developer, names));
+    if (hit) return { id: String(hit.id), title: hit.title, developer: hit.developer, url: hit.url };
+  }
+  return null;
+}
+
+export async function playDetails(appId: string) {
+  const a = await gplay.app({ appId, country: "in", lang: "en" });
+  return {
+    installs_band: a.installs ?? null,
+    min_installs: a.minInstalls ?? null,
+    ratings_count: a.ratings ?? null,
+    reviews_count: a.reviews ?? null,
+    score: a.score ?? null,
+    url: a.url,
+  };
+}
+
+export async function iosDetails(id: string) {
+  const a = await store.app({ id: Number(id), country: "in" });
+  return {
+    installs_band: null,
+    min_installs: null,
+    ratings_count: a.reviews ?? null,
+    reviews_count: null,
+    score: a.score ?? null,
+    url: a.url,
+  };
+}
+
+async function fetchChart(storeName: "play" | "ios", chart: "top_free" | "top_grossing"): Promise<ChartEntry[]> {
+  if (storeName === "play") {
+    const list = await gplay.list({
+      category: gplay.category.FINANCE,
+      collection: chart === "top_free" ? gplay.collection.TOP_FREE : gplay.collection.GROSSING,
+      country: "in",
+      lang: "en",
+      num: 200,
+    });
+    return list.map((a, i) => ({ rank: i + 1, id: a.appId, title: a.title, developer: a.developer }));
+  }
+  const feed = chart === "top_free" ? "topfreeapplications" : "topgrossingapplications";
+  const res = await fetch(`https://itunes.apple.com/in/rss/${feed}/limit=200/genre=6015/json`);
+  const j = await res.json();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (j.feed?.entry ?? []).map((e: any, i: number) => ({
+    rank: i + 1,
+    id: e.id.attributes["im:id"],
+    title: e["im:name"].label,
+    developer: e["im:artist"]?.label ?? "",
+  }));
+}
+
+export const CHARTS = [
+  { store: "play", chart: "top_free", label: "Play Store India · Finance · Top free" },
+  { store: "play", chart: "top_grossing", label: "Play Store India · Finance · Top grossing" },
+  { store: "ios", chart: "top_free", label: "App Store India · Finance · Top free" },
+  { store: "ios", chart: "top_grossing", label: "App Store India · Finance · Top grossing" },
+] as const;
+
+/** Charts are cached once per day in Neon, so a run makes four chart calls, not hundreds. */
+export async function getCharts(): Promise<Record<string, ChartEntry[]>> {
+  const out: Record<string, ChartEntry[]> = {};
+  for (const c of CHARTS) {
+    const key = `${c.store}:${c.chart}`;
+    const cached = await q<{ data: ChartEntry[] }>(
+      `SELECT data FROM chart_cache WHERE store=$1 AND chart=$2 AND fetched_on=CURRENT_DATE`,
+      [c.store, c.chart],
+    );
+    if (cached[0]) {
+      out[key] = cached[0].data;
+      continue;
+    }
+    try {
+      const data = await fetchChart(c.store, c.chart);
+      await q(
+        `INSERT INTO chart_cache(store, chart, fetched_on, data) VALUES ($1,$2,CURRENT_DATE,$3)
+         ON CONFLICT (store, chart, fetched_on) DO UPDATE SET data=EXCLUDED.data`,
+        [c.store, c.chart, JSON.stringify(data)],
+      );
+      out[key] = data;
+    } catch {
+      out[key] = [];
+    }
+  }
+  return out;
+}
+
+export function bestRank(charts: Record<string, ChartEntry[]>, storeName: string, id: string) {
+  let best: { rank: number; chart: string } | null = null;
+  for (const c of CHARTS) {
+    if (c.store !== storeName) continue;
+    const e = charts[`${c.store}:${c.chart}`]?.find((x) => x.id === id);
+    if (e && (!best || e.rank < best.rank)) best = { rank: e.rank, chart: c.label };
+  }
+  return best;
+}
+
+export function chartUrl(storeName: string, chart: string) {
+  if (storeName === "play")
+    return "https://play.google.com/store/apps/category/FINANCE?hl=en_IN&gl=IN";
+  return `https://itunes.apple.com/in/rss/${chart === "top_free" ? "topfreeapplications" : "topgrossingapplications"}/limit=200/genre=6015/json`;
+}
