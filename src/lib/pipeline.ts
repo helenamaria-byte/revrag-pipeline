@@ -1,5 +1,5 @@
 import { q, one } from "./db";
-import { grounded, generate, verifySource, hasGemini, extractJson } from "./gemini";
+import { grounded, generate, verifySource, hasGemini, extractJson, type Source } from "./gemini";
 import { findPlayApp, findIosApp, playDetails, iosDetails, getCharts, bestRank, CHARTS, chartUrl, playReviewVelocity, originOf } from "./stores";
 import { recomputeReadiness } from "./readiness";
 import { getSender } from "./settings";
@@ -214,40 +214,141 @@ function ageConfidence(base: Confidence, asOf?: string): Confidence {
   return base;
 }
 
-/** Step 2: grounded search for reported MAU / DAU / users. Only explicitly stated, cited numbers are kept. */
-async function stepScale(c: Company) {
-  needGemini();
-  const prompt = `You are a careful financial research analyst. Find publicly reported user-scale figures for "${c.name}" (${segmentLabel(c.segment)}, India), for its consumer app or digital platform.
-Look for: monthly active users (MAU), daily active users (DAU), monthly transacting users (MTU), total registered users, total customers. Keep these metrics apart: never report registered users or customers as MAU.
-For DAU and MAU, give the exact period (month or quarter) each figure refers to.
-Prefer the company's own investor presentations, annual reports, earnings calls and press releases; then credible news outlets.
-Prefer the MOST RECENT figures: today is ${TODAY()}. Search for the latest quarter / FY ${THIS_YEAR - 1}-${String(THIS_YEAR).slice(2)} and ${THIS_YEAR} first; only fall back to older figures if nothing newer exists.
-Scope matters: say whether each figure covers the whole company / its main consumer app ("company_wide") or only one product, channel or sub-brand (e.g. a WhatsApp bot, a wallet, a microsite) ("sub_product", and name the product).
+const SCALE_METRICS = ["MAU", "DAU", "MTU", "users", "customers"];
+const MAX_FIGURES_PER_PASS = 10;
+
+/** Indian fiscal year label for a date: FY27 = Apr 2026 – Mar 2027. */
+export function fyOf(d: Date): number {
+  return d.getUTCMonth() >= 3 ? d.getUTCFullYear() + 1 : d.getUTCFullYear();
+}
+const fyLabel = (fy: number) => `FY${String(fy).slice(2)}`;
+
+/** Keep only well-formed figures for the metrics we store. */
+export function cleanFigures(raw: Figure[] | null | undefined): Figure[] {
+  return (raw ?? []).filter((f) => f && SCALE_METRICS.includes(f.metric) && Number(f.value) > 0);
+}
+
+/** Stored metric name: a sub-product figure becomes product_<metric> so the verdict never treats it as company-wide. */
+export function storedMetric(f: Pick<Figure, "metric" | "scope">): string {
+  return f.scope === "sub_product" ? `product_${f.metric}` : f.metric;
+}
+
+/**
+ * Which company-wide activity metrics still need a targeted search after the first pass:
+ * MAU / DAU that are missing, or whose newest figure is older than last year (yearOf(as_of) < year − 1;
+ * undated counts as missing). Same freshness rule as qualify's isFresh. Product-scope figures never count.
+ */
+export function needsRefresh(figs: Pick<Figure, "metric" | "scope" | "as_of">[], year = THIS_YEAR): ("MAU" | "DAU")[] {
+  const out: ("MAU" | "DAU")[] = [];
+  for (const m of ["MAU", "DAU"] as const) {
+    const newest = Math.max(0, ...figs.filter((f) => storedMetric(f) === m).map((f) => yearOf(f.as_of)));
+    if (newest < year - 1) out.push(m);
+  }
+  return out;
+}
+
+const normAsOf = (s?: string | null) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+/** Dedupe key: stored metric + absolute value + normalised as_of label. */
+export const figureKey = (f: Pick<Figure, "metric" | "scope" | "value" | "as_of">) => `${storedMetric(f)}|${Number(f.value)}|${normAsOf(f.as_of)}`;
+
+/** Merge follow-up figures into the first pass; the first occurrence of a metric+value+as_of wins. */
+export function mergeFigures<T extends Pick<Figure, "metric" | "scope" | "value" | "as_of">>(first: T[], extra: T[]): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const f of [...first, ...extra]) {
+    const k = figureKey(f);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(f);
+  }
+  return out;
+}
+
+const FIGURE_RULES = `Scope matters: say whether each figure covers the whole company / its main consumer app ("company_wide") or only one product, channel or sub-brand (e.g. a WhatsApp bot, a wallet, a microsite) ("sub_product", and name the product).
+Extract EVERY metric stated in a quote as its own figure: if one sentence gives several numbers (e.g. "8 million monthly active users and almost 1 million daily active users"), return one figure per metric, each with the same quote and source.
 Convert Indian units exactly: 1 lakh = 100,000; 1 crore = 10,000,000. "value" must be the absolute number.
 Rules: only report numbers explicitly stated in a source. Never estimate, compute or round up. Each figure needs the exact source URL.
 Return ONLY JSON, newest first:
 {"figures":[{"metric":"MAU|DAU|MTU|users|customers","value":<absolute number, e.g. 12000000>,"as_of":"YYYY-MM or FY label","scope":"company_wide|sub_product","product":"name if sub_product","source_type":"company_reported|press_reported|analytics_estimate","source_url":"https://...","source_title":"...","quote":"short exact phrase from the source containing the number"}]}
 If nothing is found, return {"figures":[]}.`;
-  const { data, sources } = await grounded<{ figures: Figure[] }>(prompt);
-  await q(`DELETE FROM scale_estimates WHERE company_id=$1 AND proxy_type IN ('company_reported','press_reported','analytics_estimate')`, [c.id]);
-  const figs = (data?.figures ?? []).filter(
-    (f) => ["MAU", "DAU", "MTU", "users", "customers"].includes(f.metric) && Number(f.value) > 0,
-  );
-  for (const f of figs.slice(0, 10)) {
+
+const aka = (n: string[]) => (n.length > 1 ? ` (also known as ${n.slice(1).map((x) => `"${x}"`).join(", ")})` : "");
+
+export function scalePrompt(n: string[], segment: string, today: string): string {
+  const now = new Date(`${today}T00:00:00Z`);
+  const fy = fyOf(now);
+  const y = now.getUTCFullYear();
+  return `You are a careful financial research analyst. Find publicly reported user-scale figures for "${n[0]}"${aka(n)} (${segmentLabel(segment)}, India), for its consumer app or digital platform.
+Look for: monthly active users (MAU), daily active users (DAU), monthly transacting users (MTU), total registered users, total customers. Keep these metrics apart: never report registered users or customers as MAU.
+App engagement metrics matter most: MAU, DAU, monthly transacting users, "active users on app", "app MAU", "monthly active users on the app / platform". Listed companies usually publish them in the quarterly investor presentation, the earnings call transcript and the annual report: check the latest of each.
+For DAU and MAU, give the exact period (month or quarter) each figure refers to.
+Prefer the company's own investor presentations, annual reports, earnings calls and press releases; then credible news outlets. If the app is run by a listed group entity (parent or subsidiary), that entity's disclosures count; name it in source_title.
+Prefer the MOST RECENT figures: today is ${today}. Search for the latest quarter of ${fyLabel(fy)} (calendar ${y}) and the ${fyLabel(fy - 1)} annual report first; only fall back to older figures if nothing newer exists.
+${FIGURE_RULES}`;
+}
+
+/** Follow-up prompt for MAU / DAU the first pass did not find (or found only in old reports). */
+export function scaleRefreshPrompt(n: string[], segment: string, metrics: ("MAU" | "DAU")[], today: string): string {
+  const now = new Date(`${today}T00:00:00Z`);
+  const fy = fyLabel(fyOf(now));
+  const prev = fyLabel(fyOf(now) - 1);
+  const want = metrics.map((m) => (m === "MAU" ? "monthly active users (MAU, app MAU, monthly transacting users)" : "daily active users (DAU)")).join(" and ");
+  const queries = metrics
+    .flatMap((m) => [`"${n[0]} ${m} latest quarter ${fy} investor presentation"`, `"${n[0]} ${m} ${fy} earnings call"`, `"${n[0]} app ${m} ${prev} annual report"`])
+    .join(", ");
+  return `You are a careful financial research analyst. Find the LATEST company-wide ${want} of "${n[0]}"${aka(n)} (${segmentLabel(segment)}, India) for its consumer app or digital platform.
+Today is ${today}. Search the most recent quarterly investor presentation, earnings call transcript and annual report (and the press coverage of them), for example: ${queries}.
+Only figures from ${THIS_YEAR - 1} or ${THIS_YEAR} (${prev} or ${fy}) are useful; skip anything older. If the app is run by a listed group entity (parent or subsidiary), that entity's disclosures count; name it in source_title.
+${FIGURE_RULES}`;
+}
+
+type VerifiedFigure = Figure & { url: string };
+
+/** Keep only figures whose cited URL passes verifySource against THIS call's grounding sources. */
+async function verifyFigures(figs: Figure[], sources: Source[]): Promise<VerifiedFigure[]> {
+  const out: VerifiedFigure[] = [];
+  for (const f of figs.slice(0, MAX_FIGURES_PER_PASS)) {
     const url = await verifySource(f.source_url, sources);
-    if (!url) continue; // no grounding citation → discard
+    if (url) out.push({ ...f, url }); // no grounding citation → discard
+  }
+  return out;
+}
+
+/**
+ * Step 2: grounded search for reported MAU / DAU / users. Only explicitly stated, cited numbers are kept.
+ * At most two grounded calls: the broad pass, plus one targeted pass when the newest company-wide MAU or DAU
+ * is missing or older than last year (needsRefresh). Each pass is verified against its own sources.
+ */
+async function stepScale(c: Company) {
+  needGemini();
+  const n = names(c);
+  const first = await grounded<{ figures: Figure[] }>(scalePrompt(n, c.segment, TODAY()));
+  let figs = await verifyFigures(cleanFigures(first.data?.figures), first.sources);
+  const missing = needsRefresh(figs);
+  if (missing.length) {
+    try {
+      const extra = await grounded<{ figures: Figure[] }>(scaleRefreshPrompt(n, c.segment, missing, TODAY()));
+      // the follow-up only adds MAU / DAU / MTU; users / customers come from the broad pass
+      const more = cleanFigures(extra.data?.figures).filter((f) => ["MAU", "DAU", "MTU"].includes(f.metric));
+      figs = mergeFigures(figs, await verifyFigures(more, extra.sources));
+    } catch {
+      // the follow-up is best effort: keep the first pass rather than failing the step
+    }
+  }
+  await q(`DELETE FROM scale_estimates WHERE company_id=$1 AND proxy_type IN ('company_reported','press_reported','analytics_estimate')`, [c.id]);
+  for (const f of figs) {
     const type = ["company_reported", "press_reported", "analytics_estimate"].includes(f.source_type ?? "") ? f.source_type! : "press_reported";
     const base: Confidence = type === "company_reported" ? "high" : type === "press_reported" ? "medium" : "low";
     // A figure for one product/channel (e.g. a WhatsApp bot) is evidence, but must never stand in for the company:
     // store it as product_* so the verdict ignores it.
     const sub = f.scope === "sub_product";
-    const metric = sub ? `product_${f.metric}` : f.metric;
+    const metric = storedMetric(f);
     const note = [sub ? `Covers only: ${f.product || "one product/channel"}.` : null, f.quote ? `Source says: "${String(f.quote).slice(0, 240)}"` : null]
       .filter(Boolean).join(" ") || null;
     await q(
       `INSERT INTO scale_estimates(company_id, metric, value_numeric, as_of, proxy_type, source_url, source_title, confidence, method_note)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [c.id, metric, Number(f.value), f.as_of ?? null, type, url, f.source_title ?? null, ageConfidence(base, f.as_of), note],
+      [c.id, metric, Number(f.value), f.as_of ?? null, type, f.url, f.source_title ?? null, ageConfidence(base, f.as_of), note],
     );
   }
 }

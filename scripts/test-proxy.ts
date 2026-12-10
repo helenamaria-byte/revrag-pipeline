@@ -141,5 +141,69 @@ check("absurd installs ratio (MAU 10× installs) excluded",
   check("range straddling the bar is called out", m.why.some((w) => /straddles/.test(w)), show(m));
 }
 
+// ---------- stale reported figures don't anchor the model (Bajaj Finserv, FY22 DAU) ----------
+{
+  // DAU 1M "FY22" (company-reported, but 4 years old) + live store signals
+  const bajaj = row({ reported_dau: 1e6, reported_dau_conf: "high", reported_dau_year: 2022, play_installs: 5e7, review_per_day: 500, ios_ratings: 1e5 });
+  const m = modelScale(bajaj, cal);
+  check("stale DAU: not marked reported, not driving the model", !m.reported.dau && !m.reported.mau, m.reported);
+  check("stale DAU: MAU modeled from signals (≈10M), not DAU ÷ stickiness", near(m.mau!.value, 1e7) && m.methods.length === 3, show(m));
+  check("stale DAU: DAU modeled = MAU × stickiness (not the old 1M as-is)", m.dau!.low !== m.dau!.high && near(m.dau!.value, 1e6), m.dau);
+  check("stale DAU: listed in stale_reported", m.stale_reported?.length === 1 && m.stale_reported[0].metric === "DAU" && m.stale_reported[0].year === 2022, m.stale_reported);
+  check("stale DAU: why[] mentions it as context", m.why.some((w) => /A 2022 DAU of 1M exists but is too old/.test(w)), m.why);
+  check("stale DAU: first bullet says no CURRENT company-wide figure", /no current company-wide/.test(m.why[0]), m.why);
+  check("stale DAU: calibrated confidence still high", m.confidence === "high", m.confidence);
+
+  // 2023 is also 3+ years old; 2024 is not
+  check("DAU from 2023 is stale", !modelScale(row({ reported_dau: 1e6, reported_dau_conf: "high", reported_dau_year: 2023, play_installs: 5e7 }), cal).reported.dau, null);
+  check("DAU from 2024 is still used", modelScale(row({ reported_dau: 1e6, reported_dau_conf: "high", reported_dau_year: 2024, play_installs: 5e7 }), cal).reported.dau, null);
+  check("undated DAU is still used (age can't be judged)", modelScale(row({ reported_dau: 1e6, reported_dau_conf: "high", play_installs: 5e7 }), cal).reported.dau, null);
+
+  // stale MAU + fresh DAU → DAU path; the stale MAU doesn't drive stickiness either
+  const mixed = modelScale(row({ reported_mau: 3e6, reported_mau_conf: "high", reported_mau_year: 2021, reported_dau: 1e6, reported_dau_conf: "high", reported_dau_year: 2026, play_installs: 5e7 }), cal);
+  check("stale MAU + fresh DAU: MAU modeled from DAU ÷ calibrated stickiness (≈10M)", !mixed.reported.mau && mixed.reported.dau && near(mixed.mau!.value, 1e7) && mixed.stickiness.basis !== "company", show(mixed));
+  check("stale MAU + fresh DAU: why[] mentions the 2021 MAU", mixed.why.some((w) => /A 2021 MAU of 3M exists but is too old/.test(w)), mixed.why);
+
+  // nothing current at all: the stale figure is still shown, but at low confidence
+  const only = modelScale(row({ reported_dau: 1e6, reported_dau_conf: "high", reported_dau_year: 2022 }), cal);
+  check("stale DAU with no signals: still shown, confidence low", only.reported.dau && only.dau!.value === 1e6 && only.confidence === "low", show(only));
+  check("stale DAU with no signals: why[] explains the 3+ year age", only.why.some((w) => /3\+ years old/.test(w)), only.why);
+}
+// ---------- product-scope MAU is a lower bound ----------
+{
+  const empty = buildCalibration([], { year: YEAR });
+  // modeled ≈ 525K (insurance default), product reports 2M → raise to 2M
+  const m = modelScale(row({ segment: "insurance", play_installs: 1e7, product_mau: 2e6, product_mau_conf: "medium", product_mau_year: 2026, product_mau_label: "Bajaj Pay" }), empty);
+  check("product floor: modeled MAU raised to ≥ product MAU (point and low)", m.mau!.value >= 2e6 && m.mau!.low >= 2e6 && m.mau!.high >= m.mau!.value, show(m));
+  check("product floor: DAU follows the raised MAU", near(m.dau!.value, 2e6 * defaultStickiness("insurance")), m.dau);
+  check("product floor: flagged as clamped", m.product_floor?.clamped === true && m.product_floor.label === "Bajaj Pay", m.product_floor);
+  check("product floor: why[] names the product as a lower bound", m.why.some((w) => /Bajaj Pay alone reports 2M MAU \(2026\), a lower bound/.test(w) && /raised/.test(w)), m.why);
+  check("product floor: still not a reported company figure", !m.reported.mau, m.reported);
+
+  // already above the floor → unchanged, still mentioned
+  const big = modelScale(row({ segment: "insurance", play_installs: 1e8, product_mau: 1e6, product_mau_conf: "high", product_mau_year: 2025 }), empty);
+  check("product floor below estimate: no change, mentioned", big.product_floor?.clamped === false && near(big.mau!.value, 1e8 * 0.05 * IOS_UPLIFT) && big.why.some((w) => /already above it/.test(w)), show(big));
+
+  // low-confidence product figure: mentioned, not clamped
+  const weak = modelScale(row({ segment: "insurance", play_installs: 1e7, product_mau: 2e6, product_mau_conf: "low", product_mau_year: 2026 }), empty);
+  check("low-confidence product MAU: not used to raise", weak.mau!.value < 2e6 && weak.product_floor?.clamped === false && weak.why.some((w) => /not used to raise/.test(w)), show(weak));
+
+  // old product figure (2024: not this or last year) is ignored
+  const old = modelScale(row({ segment: "insurance", play_installs: 1e7, product_mau: 2e6, product_mau_conf: "high", product_mau_year: 2024 }), empty);
+  check("product MAU older than last year: ignored", old.mau!.value < 2e6 && old.product_floor == null, show(old));
+
+  // never above a registered-users cap (inconsistent inputs)
+  const cap = modelScale(row({ segment: "insurance", play_installs: 1e7, registered_users: 1e6, product_mau: 2e6, product_mau_conf: "high", product_mau_year: 2026 }), empty);
+  check("product floor never exceeds the registered-users cap", cap.mau!.high <= 1e6, show(cap));
+
+  // DAU-only path: MAU = DAU ÷ stickiness, then floored
+  const d = modelScale(row({ segment: "insurance", reported_dau: 5e4, reported_dau_conf: "high", reported_dau_year: 2026, product_mau: 3e6, product_mau_conf: "high", product_mau_year: 2026 }), empty);
+  check("DAU-only path: MAU floored at product MAU, DAU unchanged", d.mau!.low >= 3e6 && d.dau!.value === 5e4, show(d));
+
+  // a reported company MAU is never changed, but a larger product MAU is called out
+  const r = modelScale(row({ reported_mau: 1e6, reported_mau_conf: "high", reported_mau_year: 2026, product_mau: 2e6, product_mau_conf: "high", product_mau_year: 2026 }), cal);
+  check("reported MAU < product MAU: reported kept, flagged as maybe partial", r.mau!.value === 1e6 && r.why.some((w) => /may be partial/.test(w)), show(r));
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exitCode = 1;

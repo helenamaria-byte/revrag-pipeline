@@ -70,6 +70,18 @@ const PATHS: Record<string, ReactNode> = {
   ),
   arrow: <path d="M7 17 17 7M9 7h8v8" />,
   menu: <path d="M4 6h16M4 12h16M4 18h16" />,
+  book: (
+    <>
+      <path d="M4 5a2 2 0 0 1 2-2h13v15H6a2 2 0 0 0-2 2z" />
+      <path d="M4 20a2 2 0 0 0 2 1h13v-3M8 7h7M8 11h5" />
+    </>
+  ),
+  compass: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="m15.5 8.5-2 5-5 2 2-5z" />
+    </>
+  ),
   link: (
     <>
       <path d="M14 4h6v6M20 4l-9 9" />

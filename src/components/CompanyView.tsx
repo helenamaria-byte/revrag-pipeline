@@ -116,7 +116,7 @@ export function CompanyView() {
       {/* Header */}
       <div className="rounded-3xl border border-gray-200/70 bg-white p-6 shadow-xs">
         <div className="flex flex-wrap items-start justify-between gap-6">
-          <div className="min-w-0 flex-1">
+          <div data-tour="company-verdict" className="min-w-0 flex-1">
             <div className="text-xs text-gray-500">
               <Link href="/companies" className="hover:underline">
                 Companies
@@ -133,7 +133,7 @@ export function CompanyView() {
             </div>
             {q?.reason && <p className="mt-3 max-w-3xl text-sm text-gray-700">{q.reason}</p>}
             {!!data.verdict_why?.length && (
-              <div className="mt-3 max-w-3xl rounded-2xl bg-gray-50 px-4 py-3">
+              <div data-tour="company-why" className="mt-3 max-w-3xl rounded-2xl bg-gray-50 px-4 py-3">
                 <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-500">Why {q?.confidence ?? ""} confidence</div>
                 <WhyList bullets={data.verdict_why} className="text-sm" />
               </div>
@@ -168,7 +168,7 @@ export function CompanyView() {
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
 
       {tab === "overview" && (
-        <div className="space-y-6">
+        <div data-tour="company-overview" className="space-y-6">
           <OverviewStats data={data} />
           <ModeledScaleCard model={data.modeled} />
           <div className="grid gap-6 lg:grid-cols-2">

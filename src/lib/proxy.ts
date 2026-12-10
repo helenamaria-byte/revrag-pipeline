@@ -11,6 +11,17 @@
  * or default ×0.6 – ×1.6 when uncalibrated. Methods are combined in log space: point = median of the method
  * points (= geometric mean for two), low/high = median of the method lows/highs.
  * A company never calibrates its own estimate (leave-one-out), so "both reported" cross-checks are honest.
+ *
+ * Stale reported figures: a reported company-wide MAU or DAU dated 3+ years before the current year
+ * (year ≤ now − 3; the store signals are always live snapshots, so this is also "3+ years older than the
+ * signals") does not drive the model. It is mentioned in why[] as context and the estimate is modeled from the
+ * current signals (and any fresh reported figure) instead. Only when nothing current exists at all is the stale
+ * figure still shown, at low confidence. Undated figures can't be judged and are used as before.
+ *
+ * Product lower bound: a fresh (this or last year), dated product-scope MAU (stored as product_MAU) counts only
+ * active users of one product inside the company, so company MAU ≥ it. It is always mentioned in why[]; when its
+ * confidence is medium/high, a MODELED company MAU (point and range) is raised to at least that value. It never
+ * changes a reported company MAU and never becomes the company figure.
  */
 import { fmt } from "./qualify";
 
@@ -33,6 +44,10 @@ export type ProxyInput = {
   review_per_day: number | null; // English Play reviews per day (sampled)
   ios_ratings: number | null;
   best_rank: number | null; // best India Finance chart rank: confidence nudge only, never a size estimator
+  product_mau?: number | null; // newest product-scope MAU (product_MAU): a lower bound, never the company figure
+  product_mau_conf?: Conf | null;
+  product_mau_year?: number; // 0 / undefined if unknown
+  product_mau_label?: string | null; // product name, e.g. "Bajaj Pay"
 };
 
 export type Range = { value: number; low: number; high: number };
@@ -59,6 +74,10 @@ export type ModeledScale = {
   confidence: Conf | null;
   why: string[];
   above_bar: boolean | null;
+  /** Reported figures that were too old (3+ years) to drive the model; context only. */
+  stale_reported?: { metric: "MAU" | "DAU"; value: number; year: number }[];
+  /** A fresh product-scope MAU used as a lower bound (clamped = it raised the modeled MAU). */
+  product_floor?: { value: number; year: number; label: string | null; clamped: boolean } | null;
 };
 
 type Anchor = { company_id: number; segment: string; year: number; ratio: number };
@@ -288,6 +307,9 @@ function signalOf(row: ProxyInput, m: Method): number | null {
 }
 
 const isRecent = (year: number, now: number) => year > 0 && year >= now - 2;
+/** 3+ years old: too old to anchor a modeled figure (complement of isRecent for dated figures). */
+export const STALE_YEARS = 3;
+export const isStale = (year: number | undefined, now: number) => !!year && year > 0 && year <= now - STALE_YEARS;
 const goodConf = (c: Conf | null) => c === "high" || c === "medium";
 
 // ---------------------------------------------------------------------------------------------
@@ -404,18 +426,61 @@ function stickBullet(st: ReturnType<typeof stickinessFor>, segment: string, lead
   return `${lead} (DAU/MAU) ${pct(st.range.value)} is the median of ${st.anchors} ${st.basis === "segment" ? segLabel(segment) : "reporting"} companies that report both MAU and DAU (IQR ${pct(st.range.low)}–${pct(st.range.high)}).`;
 }
 
-export function modelScale(row: ProxyInput, cal: Calibration, bar = 1_000_000): ModeledScale {
-  const ms = methodEstimates(row, cal);
+export function modelScale(input: ProxyInput, cal: Calibration, bar = 1_000_000): ModeledScale {
+  const ms = methodEstimates(input, cal);
   const methods: MethodEstimate[] = ms.map((m) => {
     const { seen, ...rest } = m;
     void seen;
     return { ...rest, ratio: sig(rest.ratio), mau: roundR(rest.mau) };
   });
+  // A stale (3+ years old) reported MAU / DAU does not drive the model when anything current exists:
+  // live store signals, or the other metric reported recently.
+  const mauStale = pos(input.reported_mau) && isStale(input.reported_mau_year, cal.year);
+  const dauStale = pos(input.reported_dau) && isStale(input.reported_dau_year, cal.year);
+  const mauFresh = pos(input.reported_mau) && !mauStale;
+  const dauFresh = pos(input.reported_dau) && !dauStale;
+  const dropMau = mauStale && (methods.length > 0 || dauFresh);
+  const dropDau = dauStale && (methods.length > 0 || mauFresh);
+  const row: ProxyInput = {
+    ...input,
+    ...(dropMau ? { reported_mau: null, reported_mau_conf: null, reported_mau_year: 0 } : {}),
+    ...(dropDau ? { reported_dau: null, reported_dau_conf: null, reported_dau_year: 0 } : {}),
+  };
+  const stale_reported: NonNullable<ModeledScale["stale_reported"]> = [];
+  if (dropMau) stale_reported.push({ metric: "MAU", value: input.reported_mau!, year: input.reported_mau_year });
+  if (dropDau) stale_reported.push({ metric: "DAU", value: input.reported_dau!, year: input.reported_dau_year ?? 0 });
+  const staleContext = stale_reported.length
+    ? `${stale_reported.map((s) => `A ${s.year} ${s.metric} of ${fmt(s.value)}`).join(" and ")} ${stale_reported.length > 1 ? "exist" : "exists"} but ${stale_reported.length > 1 ? "are" : "is"} too old (3+ years) to anchor this estimate; modeled from current signals instead.`
+    : null;
+
+  // Fresh product-scope MAU: a lower bound on company MAU.
+  const pm = pos(input.product_mau) && (input.product_mau_year ?? 0) >= cal.year - 1 ? input.product_mau : null;
+  const pmClampable = pm != null && goodConf(input.product_mau_conf ?? null);
+  const pmName = input.product_mau_label || "one product";
+  let product_floor: ModeledScale["product_floor"] = pm != null ? { value: pm, year: input.product_mau_year!, label: input.product_mau_label ?? null, clamped: false } : null;
+  /** Raise a modeled MAU range to the product floor (only when confident; never above a registered-users cap). */
+  const applyFloor = (mau: Range): Range => {
+    if (!pmClampable || pm == null || mau.low >= pm) return mau;
+    if (pos(row.registered_users) && pm > row.registered_users) return mau; // inconsistent inputs: don't force it
+    product_floor = { ...product_floor!, clamped: true };
+    return { value: Math.max(mau.value, pm), low: Math.max(mau.low, pm), high: Math.max(mau.high, pm) };
+  };
+  const floorBullet = (clamped: boolean, reportedMau?: number): string | null => {
+    if (pm == null) return null;
+    const base = `${pmName} alone reports ${fmt(pm)} MAU (${input.product_mau_year}), a lower bound: company MAU covers it and more`;
+    if (reportedMau != null && reportedMau < pm) return `${base}, yet the reported company MAU is lower, so the reported figure may be partial.`;
+    if (clamped) return `${base}; the modeled MAU was raised to at least this.`;
+    if (!pmClampable) return `${base} (low-confidence source, so not used to raise the estimate).`;
+    return `${base}; the estimate is already above it.`;
+  };
+
   const st = stickinessFor(row, cal);
   const stickiness = { value: st.range.value, basis: st.basis, anchors: st.anchors };
   const hasMau = pos(row.reported_mau);
   const hasDau = pos(row.reported_dau);
   const reported = { mau: hasMau, dau: hasDau };
+  // only reachable when nothing current exists: a stale figure is still shown, at low confidence
+  const staleShown = (hasMau && isStale(row.reported_mau_year, cal.year)) || (hasDau && isStale(row.reported_dau_year, cal.year));
   const why: string[] = [];
   const inTop = row.best_rank != null && row.best_rank <= 100;
   const staleNote = (label: string, y: number | undefined) =>
@@ -435,7 +500,14 @@ export function modelScale(row: ProxyInput, cal: Calibration, bar = 1_000_000): 
       if (mau.low < bar && mau.high >= bar && mau.low !== mau.high)
         why.splice(1, 0, `The range ${rangeTxt(mau)} straddles the ${fmt(bar)} bar; the point estimate is ${above_bar ? "above" : "below"} it.`);
     }
-    return { mau: mau && roundR(mau), dau: dau && roundR(dau), reported, stickiness: { ...stickiness, value: sig(stickiness.value) }, methods, confidence, why: why.filter(Boolean).slice(0, 6), above_bar };
+    if (staleShown && confidence && confidence !== "low") {
+      confidence = "low";
+      why.push("Confidence lowered to low: the only figures on file are 3+ years old and no current store signal is available.");
+    }
+    return {
+      mau: mau && roundR(mau), dau: dau && roundR(dau), reported, stickiness: { ...stickiness, value: sig(stickiness.value) }, methods, confidence,
+      why: why.filter(Boolean).slice(0, 6), above_bar, stale_reported, product_floor,
+    };
   };
 
   // 1. Both reported: show them as-is; methods are only a cross-check.
@@ -444,6 +516,8 @@ export function modelScale(row: ProxyInput, cal: Calibration, bar = 1_000_000): 
     why.push(`MAU ${fmt(row.reported_mau!)} and DAU ${fmt(row.reported_dau!)} are both reported, shown as-is (not modeled).`);
     why.push(`Confidence ${conf}: the lower of the two sources' confidence.`);
     why.push(stickBullet(st, row.segment));
+    const fb = floorBullet(false, row.reported_mau!);
+    if (fb) why.push(fb);
     const cc = crossCheck(row.reported_mau!, "MAU");
     if (cc) why.push(cc);
     const s = staleNote("MAU", row.reported_mau_year);
@@ -461,6 +535,9 @@ export function modelScale(row: ProxyInput, cal: Calibration, bar = 1_000_000): 
     why.push(
       `DAU confidence ${conf}: ${st.basis === "default" ? "stickiness is an uncalibrated default" : "the MAU is reported but stickiness is a segment model, so at most medium"}.`,
     );
+    if (staleContext) why.splice(1, 0, staleContext);
+    const fb = floorBullet(false, mau);
+    if (fb) why.push(fb);
     const cc = crossCheck(mau, "MAU");
     if (cc) why.push(cc);
     const s = staleNote("MAU", row.reported_mau_year);
@@ -471,11 +548,11 @@ export function modelScale(row: ProxyInput, cal: Calibration, bar = 1_000_000): 
   // 3. Only DAU reported: MAU = DAU / stickiness, and never below DAU.
   if (hasDau) {
     const dau = row.reported_dau!;
-    const mau: Range = {
+    const mau: Range = applyFloor({
       value: Math.max(dau, dau / st.range.value),
       low: Math.max(dau, dau / st.range.high),
       high: Math.max(dau, dau / st.range.low),
-    };
+    });
     let conf: Conf = minConf(row.reported_dau_conf ?? "low", "medium");
     if (st.basis === "default") conf = "low";
     why.push(`DAU ${fmt(dau)} is reported; MAU is modeled as DAU ÷ stickiness ≈ ${fmt(Math.round(mau.value))} (range ${rangeTxt(mau)}). MAU is always ≥ DAU.`);
@@ -483,6 +560,9 @@ export function modelScale(row: ProxyInput, cal: Calibration, bar = 1_000_000): 
     why.push(
       `MAU confidence ${conf}: ${st.basis === "default" ? "stickiness is an uncalibrated default" : "DAU is reported but stickiness is modeled, so at most medium"}.`,
     );
+    if (staleContext) why.splice(1, 0, staleContext);
+    const fb = floorBullet(product_floor?.clamped ?? false);
+    if (fb) why.splice(staleContext ? 2 : 1, 0, fb);
     if (methods.length) {
       const c = combine(methods);
       why.push(`Cross-check: ${methodList(methods)} model ≈ ${fmt(Math.round(c.value))} MAU (range ${rangeTxt(c)}).`);
@@ -495,6 +575,7 @@ export function modelScale(row: ProxyInput, cal: Calibration, bar = 1_000_000): 
   // 4. Nothing reported: model MAU from signals, DAU = MAU × stickiness.
   if (!methods.length) {
     why.push("No company-wide MAU or DAU has been reported.");
+    if (pm != null) why.push(`${pmName} alone reports ${fmt(pm)} MAU (${input.product_mau_year}): a lower bound on company MAU, not a company figure.`);
     why.push("No store signal (Play installs, downloads, review velocity, iOS ratings) or registered-user count is on file, so no estimate is possible.");
     return finish(null, null, null);
   }
@@ -504,12 +585,19 @@ export function modelScale(row: ProxyInput, cal: Calibration, bar = 1_000_000): 
     const u = row.registered_users;
     mau = { value: Math.min(mau.value, u), low: Math.min(mau.low, u), high: Math.min(mau.high, u) };
   }
+  mau = applyFloor(mau);
   const { conf: base, spread } = methodConfidence(methods);
   let conf = base!;
   const bumped = inTop && conf === "low";
   if (bumped) conf = "medium";
 
-  why.push(`Modeled, not reported: no company-wide MAU or DAU found. Estimate ≈ ${fmt(Math.round(mau.value))} MAU (range ${rangeTxt(mau)}).`);
+  why.push(
+    `Modeled, not reported: no ${stale_reported.length ? "current " : ""}company-wide MAU or DAU found. Estimate ≈ ${fmt(Math.round(mau.value))} MAU (range ${rangeTxt(mau)}).`,
+  );
+  // context bullets go early so finish()'s 6-bullet cap keeps them
+  const fb = floorBullet(product_floor?.clamped ?? false);
+  const context = [staleContext, fb].filter(Boolean).join(" ");
+  if (context) why.push(context);
   why.push(
     methods.length >= 2
       ? `${methods.length} independent signals ${spread <= 3 ? `agree within ${spread.toFixed(1)}×` : `are spread ${spread.toFixed(1)}× apart`} (${methodList(methods)}).`

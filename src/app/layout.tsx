@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { Suspense } from "react";
 import { Geist_Mono, Inter } from "next/font/google";
-import { Sidebar, TopBar } from "@/components/Nav";
+import { AppOverlays, Sidebar, TopBar } from "@/components/Nav";
+import { ChatWidget } from "@/components/ChatWidget";
+import { Tour } from "@/components/Tour";
 import "./globals.css";
 
 const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
@@ -31,6 +33,12 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             </p>
           </footer>
         </div>
+        <Suspense fallback={null}>
+          <AppOverlays>
+            <ChatWidget />
+            <Tour />
+          </AppOverlays>
+        </Suspense>
       </body>
     </html>
   );

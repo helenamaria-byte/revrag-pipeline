@@ -1,11 +1,13 @@
 /**
  * Loads the inputs for the modeled MAU / DAU proxy (see ./proxy) from the database and runs the model.
  * Read-only; computed at read time, nothing is stored. Uses the same rules as the qualify step:
- * verified apps only, live snapshots only, sub-product figures (product_MAU etc.) ignored.
+ * verified apps only, live snapshots only. Sub-product figures never become the company figure; the newest
+ * product_MAU is passed separately as a lower bound (see "Product lower bound" in ./proxy).
+ * Stale (3+ years old) reported MAU / DAU are still loaded: the model decides to ignore them and says so in why[].
  */
 import { q } from "./db";
 import { getIcp } from "./settings";
-import { yearOf, type Confidence } from "./qualify";
+import { yearOf, productScope, type Confidence } from "./qualify";
 import { buildCalibration, modelScale, type ModeledScale, type ProxyInput } from "./proxy";
 
 /** Same rule as DOWNLOADS_SQL in queries.ts (copied to avoid an import cycle), restricted to verified live Play apps. */
@@ -38,16 +40,16 @@ const SIGNALS_SQL = `
   ORDER BY c.id`;
 
 const REPORTED_SQL = `
-  SELECT company_id, metric, value_numeric::float AS value, confidence, as_of
+  SELECT company_id, metric, value_numeric::float AS value, confidence, as_of, method_note
   FROM scale_estimates
   WHERE proxy_type IN ('company_reported','press_reported','analytics_estimate')
-    AND metric IN ('MAU','DAU','users','customers') AND value_numeric > 0`;
+    AND metric IN ('MAU','DAU','users','customers','product_MAU') AND value_numeric > 0`;
 
 type SignalRow = {
   company_id: number; segment: string; play_installs: number | null; ios_ratings: number | null;
   downloads_per_month: number | null; review_per_day: number | null; best_rank: number | null;
 };
-type ReportedRow = { company_id: number; metric: string; value: number; confidence: Confidence; as_of: string | null };
+type ReportedRow = { company_id: number; metric: string; value: number; confidence: Confidence; as_of: string | null; method_note: string | null };
 
 const CONF_ORDER: Record<string, number> = { low: 1, medium: 2, high: 3 };
 /** Same ordering as decide(): most recent year, then higher confidence, then the larger (company-wide) number. */
@@ -69,6 +71,8 @@ export async function loadProxyInputs(): Promise<ProxyInput[]> {
     const mau = rep.filter((r) => r.metric === "MAU").sort(byRecency)[0];
     const dau = rep.filter((r) => r.metric === "DAU").sort(byRecency)[0];
     const users = rep.filter((r) => r.metric === "users" || r.metric === "customers");
+    // newest product MAU; among the same year, higher confidence then the larger (tightest lower bound)
+    const pm = rep.filter((r) => r.metric === "product_MAU").sort(byRecency)[0];
     return {
       company_id: s.company_id,
       segment: s.segment,
@@ -84,6 +88,10 @@ export async function loadProxyInputs(): Promise<ProxyInput[]> {
       review_per_day: num(s.review_per_day),
       ios_ratings: num(s.ios_ratings),
       best_rank: num(s.best_rank),
+      product_mau: pm?.value ?? null,
+      product_mau_conf: pm?.confidence ?? null,
+      product_mau_year: pm ? yearOf(pm.as_of) : 0,
+      product_mau_label: pm ? productScope(pm.method_note) : null,
     };
   });
 }

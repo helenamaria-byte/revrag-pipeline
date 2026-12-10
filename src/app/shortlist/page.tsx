@@ -194,7 +194,7 @@ export default function ShortlistPage() {
       ) : view.length === 0 ? (
         <Empty title="No companies match these filters">Clear a filter to see more.</Empty>
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
+        <div data-tour="shortlist-table" className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
           <table className="w-full text-sm">
             <thead className="border-b border-gray-200 bg-gray-50 text-left text-xs uppercase tracking-wide text-gray-500">
               <tr>
@@ -215,7 +215,7 @@ export default function ShortlistPage() {
               {view.map((c) => (
                 <tr key={c.id} className="border-b border-gray-100 align-top last:border-0 hover:bg-gray-50/60">
                   <td className="px-3 py-2.5">
-                    <Link href={`/company/${c.id}`} className="font-medium text-gray-900 hover:text-indigo-700 hover:underline">
+                    <Link data-tour="shortlist-company-link" href={`/company/${c.id}`} className="font-medium text-gray-900 hover:text-indigo-700 hover:underline">
                       {c.name}
                     </Link>
                     <div className="text-xs text-gray-500">{segmentLabel(c.segment)}</div>

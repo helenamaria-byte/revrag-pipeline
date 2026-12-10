@@ -214,7 +214,7 @@ export default function Dashboard() {
       />
 
       {/* KPIs */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div data-tour="kpis" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Kpi hero label="Passed" value={counts?.pass} hint={counts ? `of ${counts.companies.toLocaleString("en-IN")} companies` : undefined} href="/shortlist" />
         <Kpi label="Needs review" value={counts?.needs_review} hint="Borderline or low-confidence evidence" href="/shortlist" />
         <Kpi

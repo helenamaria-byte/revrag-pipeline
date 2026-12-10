@@ -122,7 +122,7 @@ function CompaniesInner() {
           )}
         </Empty>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <div data-tour="companies-grid" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {shown.map((c) => (
             <CompanyTile key={c.id} c={c} />
           ))}
@@ -152,7 +152,7 @@ function CompanyTile({ c }: { c: CompanyRow }) {
         <ScoreRing value={c.score_total} size={48} />
       </div>
 
-      <div className="grid grid-cols-2 gap-3 text-sm">
+      <div data-tour="company-scale" className="grid grid-cols-2 gap-3 text-sm">
         <div className="rounded-2xl bg-gray-50 p-3">
           <div className="flex items-center justify-between gap-1 text-[11px] font-medium uppercase tracking-wide text-gray-500">
             {scaleLabel}
