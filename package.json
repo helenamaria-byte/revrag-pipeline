@@ -14,8 +14,7 @@
     "smoke:gemini": "tsx scripts/smoke-gemini.ts",
     "requalify": "tsx scripts/requalify.ts",
     "enrich": "tsx scripts/enrich.ts",
-    "readiness": "tsx scripts/readiness.ts",
-    "db:sample": "tsx scripts/seed-sample.ts"
+    "readiness": "tsx scripts/readiness.ts"
   },
   "dependencies": {
     "@google/genai": "^3.9.0",
