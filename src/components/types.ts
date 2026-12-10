@@ -1,0 +1,140 @@
+export type Verdict = "pass" | "needs_review" | "fail_below_bar" | "fail_no_data";
+export type Conf = "high" | "medium" | "low";
+
+export type CompanyRow = {
+  id: number;
+  name: string;
+  segment: string;
+  origin: string;
+  verdict: Verdict | null;
+  reason: string | null;
+  confidence: Conf | null;
+  mau_value: number | null;
+  mau_band: string | null;
+  mau_metric: string | null;
+  mau_proxy: string | null;
+  mau_source_url: string | null;
+  mau_as_of: string | null;
+  play_installs: string | null;
+  ios_ratings: number | null;
+  best_rank: number | null;
+  best_rank_chart: string | null;
+  stickiness: number | null;
+  cagr: number | null;
+  articles_count: number;
+  top_signal: { type: string; summary: string; url: string } | null;
+  contact: { full_name: string; title: string; source_url: string } | null;
+  score_total: number | null;
+  score_breakdown: Record<string, number> | null;
+  draft_status: string | null;
+  stage: string | null;
+};
+
+export type Snapshot = {
+  installs_band: string | null;
+  min_installs: number | null;
+  ratings_count: number | null;
+  score: number | null;
+  chart_rank: number | null;
+  chart_name: string | null;
+  captured_at: string | null;
+  source_url: string | null;
+};
+
+export type Draft = {
+  id: number;
+  contact_id: number | null;
+  subject: string;
+  body: string;
+  insights_used: { label: string; text: string; source_url: string }[] | null;
+  status: string;
+  updated_at: string | null;
+};
+
+export type CompanyDetail = {
+  company: {
+    id: number;
+    name: string;
+    segment: string;
+    aliases: string[] | null;
+    website: string | null;
+    description: string | null;
+    origin: string | null;
+  };
+  apps: {
+    id: number;
+    store: string;
+    store_id: string;
+    title: string;
+    developer: string | null;
+    url: string | null;
+    verified_match: boolean;
+    match_note: string | null;
+    snapshot: Snapshot | null;
+  }[];
+  estimates: {
+    id: number;
+    metric: string;
+    value_numeric: number | string | null;
+    value_band: string | null;
+    as_of: string | null;
+    proxy_type: string;
+    source_url: string | null;
+    source_title: string | null;
+    confidence: Conf | null;
+    method_note: string | null;
+  }[];
+  qualification: {
+    verdict: Verdict | null;
+    reason: string | null;
+    confidence: Conf | null;
+    stickiness_dau_mau: number | string | null;
+    mau_bar: number | string | null;
+  } | null;
+  growth: {
+    year: number;
+    metric: string;
+    value_numeric: number | string | null;
+    value_band: string | null;
+    source_url: string | null;
+    confidence: Conf | null;
+    is_projection: boolean;
+    method_note: string | null;
+  }[];
+  cagr: number | string | null;
+  articles: { id: number; title: string; url: string; publisher: string | null; published_at: string | null; topic: string | null; origin: string | null }[];
+  signals: { id: number; type: string; summary: string; url: string; event_date: string | null; detected_at: string | null; origin: string | null }[];
+  contacts: {
+    id: number;
+    full_name: string;
+    title: string;
+    persona: string | null;
+    source_url: string | null;
+    source_date: string | null;
+    linkedin_url: string | null;
+    public_activity_note: string | null;
+    confidence: Conf | null;
+  }[];
+  score: { total: number; breakdown: { parts: Record<string, number>; weights: Record<string, number> } | null } | null;
+  drafts: Draft[];
+  pipeline: { stage: string; owner: string | null; notes: string | null } | null;
+  jobs: { step: string; status: string; error: string | null; updated_at: string | null }[];
+};
+
+export type BoardCard = {
+  id: number;
+  name: string;
+  segment: string;
+  stage: string | null;
+  owner: string | null;
+  notes: string | null;
+  score_total: number | null;
+  verdict: Verdict | null;
+};
+
+/** Postgres numerics may arrive as strings. */
+export function num(v: number | string | null | undefined): number | null {
+  if (v == null || v === "") return null;
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
+}
