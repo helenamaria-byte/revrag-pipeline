@@ -24,6 +24,18 @@ export type StoreIn = {
 const CONF_ORDER: Record<Confidence, number> = { low: 1, medium: 2, high: 3 };
 const bump = (c: Confidence): Confidence => (c === "low" ? "medium" : "high");
 
+/** Latest 4-digit year in labels like "2025-09", "FY 2025-26" (→ 2026), "Dec'23" (→ 2023). 0 if unknown. */
+export function yearOf(asOf: string | null | undefined): number {
+  if (!asOf) return 0;
+  const s = String(asOf);
+  const ys = (s.match(/20\d\d/g) ?? []).map(Number);
+  const fy = s.match(/(20\d\d)\s*[-–/]\s*(\d\d)\b/);
+  if (fy) ys.push(Number(fy[1].slice(0, 2) + fy[2]));
+  const short = s.match(/'(\d\d)\b/);
+  if (short) ys.push(2000 + Number(short[1]));
+  return ys.length ? Math.max(...ys) : 0;
+}
+
 export function fmt(n: number | null | undefined): string {
   if (n == null) return "—";
   if (n >= 1e9) return (n / 1e9).toFixed(1).replace(/\.0$/, "") + "B";
@@ -42,10 +54,15 @@ export function decide(
   const rankNote = inTop ? ` Also ranked #${s.best_rank} in an India Finance chart (raises confidence).` : "";
 
   // 1. Directly reported MAU (company > analytics > press), best confidence first.
-  const mau = estimates
-    .filter((e) => e.metric === "MAU" && e.value_numeric != null)
-    .sort((a, b) => CONF_ORDER[b.confidence] - CONF_ORDER[a.confidence]);
-  const dau = estimates.find((e) => e.metric === "DAU" && e.value_numeric != null);
+  // Most recent figure first; within the same year, higher confidence, then the larger (company-wide) number.
+  const byRecency = (a: EstimateIn, b: EstimateIn) =>
+    yearOf(b.as_of) - yearOf(a.as_of) ||
+    CONF_ORDER[b.confidence] - CONF_ORDER[a.confidence] ||
+    Number(b.value_numeric) - Number(a.value_numeric);
+  const mau = estimates.filter((e) => e.metric === "MAU" && e.value_numeric != null).sort(byRecency);
+  const dau = estimates.filter((e) => e.metric === "DAU" && e.value_numeric != null).sort(byRecency)[0];
+  const installsBig = s.play_min_installs != null && s.play_min_installs >= bar;
+  const stale = (e: EstimateIn) => yearOf(e.as_of) > 0 && yearOf(e.as_of) <= new Date().getFullYear() - 3;
   const stickiness = mau[0] && dau ? Number(dau.value_numeric) / Number(mau[0].value_numeric) : null;
 
   if (mau[0]) {
@@ -60,9 +77,19 @@ export function decide(
         best_estimate_id: e.id,
         stickiness,
       };
+    // A small reported MAU next to a large install base usually means the figure is old or covers only part of the business.
+    if (installsBig || stale(e)) {
+      return {
+        verdict: "needs_review",
+        reason: `Reported ${fmt(v)} MAU (as of ${e.as_of ?? "n/a"}) is below the ${fmt(bar)} bar, but ${stale(e) ? "the figure is old" : `Play Store shows ${s.play_band} installs`}: check whether it covers the whole company.`,
+        confidence: "low",
+        best_estimate_id: e.id,
+        stickiness,
+      };
+    }
     return {
       verdict: "fail_below_bar",
-      reason: `${fmt(v)} MAU (${e.proxy_type.replace("_", " ")}) is below the ${fmt(bar)} bar.`,
+      reason: `${fmt(v)} MAU (${e.proxy_type.replace("_", " ")}, as of ${e.as_of ?? "n/a"}) is below the ${fmt(bar)} bar.`,
       confidence: e.confidence,
       best_estimate_id: e.id,
       stickiness,

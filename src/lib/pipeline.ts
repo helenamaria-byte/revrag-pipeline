@@ -182,7 +182,7 @@ async function stepApps(c: Company) {
   if (!found.some((f) => f.app) && errs.length === 2) throw new Error(`store lookups failed: ${errs.join("; ")}`);
 }
 
-type Figure = { metric: string; value: number; as_of?: string; source_type?: string; source_url?: string; source_title?: string; quote?: string };
+type Figure = { metric: string; value: number; as_of?: string; scope?: string; product?: string; source_type?: string; source_url?: string; source_title?: string; quote?: string };
 
 function ageConfidence(base: Confidence, asOf?: string): Confidence {
   const y = Number((asOf ?? "").match(/(20\d\d)/)?.[1]);
@@ -196,25 +196,33 @@ async function stepScale(c: Company) {
   const prompt = `You are a careful financial research analyst. Find publicly reported user-scale figures for "${c.name}" (${segmentLabel(c.segment)}, India), for its consumer app or digital platform.
 Look for: monthly active users (MAU), daily active users (DAU), total registered users, total customers.
 Prefer the company's own investor presentations, annual reports, earnings calls and press releases; then credible news outlets.
+Prefer the MOST RECENT figures: today is ${TODAY()}. Search for the latest quarter / FY ${THIS_YEAR - 1}-${String(THIS_YEAR).slice(2)} and ${THIS_YEAR} first; only fall back to older figures if nothing newer exists.
+Scope matters: say whether each figure covers the whole company / its main consumer app ("company_wide") or only one product, channel or sub-brand (e.g. a WhatsApp bot, a wallet, a microsite) ("sub_product", and name the product).
+Convert Indian units exactly: 1 lakh = 100,000; 1 crore = 10,000,000. "value" must be the absolute number.
 Rules: only report numbers explicitly stated in a source. Never estimate, compute or round up. Each figure needs the exact source URL.
-Return ONLY JSON:
-{"figures":[{"metric":"MAU|DAU|users|customers","value":<absolute number, e.g. 12000000>,"as_of":"YYYY-MM or FY label","source_type":"company_reported|press_reported|analytics_estimate","source_url":"https://...","source_title":"...","quote":"short exact phrase from the source containing the number"}]}
+Return ONLY JSON, newest first:
+{"figures":[{"metric":"MAU|DAU|users|customers","value":<absolute number, e.g. 12000000>,"as_of":"YYYY-MM or FY label","scope":"company_wide|sub_product","product":"name if sub_product","source_type":"company_reported|press_reported|analytics_estimate","source_url":"https://...","source_title":"...","quote":"short exact phrase from the source containing the number"}]}
 If nothing is found, return {"figures":[]}.`;
   const { data, sources } = await grounded<{ figures: Figure[] }>(prompt);
   await q(`DELETE FROM scale_estimates WHERE company_id=$1 AND proxy_type IN ('company_reported','press_reported','analytics_estimate')`, [c.id]);
   const figs = (data?.figures ?? []).filter(
     (f) => ["MAU", "DAU", "users", "customers"].includes(f.metric) && Number(f.value) > 0,
   );
-  for (const f of figs.slice(0, 8)) {
+  for (const f of figs.slice(0, 10)) {
     const url = await verifySource(f.source_url, sources);
     if (!url) continue; // no grounding citation → discard
     const type = ["company_reported", "press_reported", "analytics_estimate"].includes(f.source_type ?? "") ? f.source_type! : "press_reported";
     const base: Confidence = type === "company_reported" ? "high" : type === "press_reported" ? "medium" : "low";
+    // A figure for one product/channel (e.g. a WhatsApp bot) is evidence, but must never stand in for the company:
+    // store it as product_* so the verdict ignores it.
+    const sub = f.scope === "sub_product";
+    const metric = sub ? `product_${f.metric}` : f.metric;
+    const note = [sub ? `Covers only: ${f.product || "one product/channel"}.` : null, f.quote ? `Source says: "${String(f.quote).slice(0, 240)}"` : null]
+      .filter(Boolean).join(" ") || null;
     await q(
       `INSERT INTO scale_estimates(company_id, metric, value_numeric, as_of, proxy_type, source_url, source_title, confidence, method_note)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [c.id, f.metric, Number(f.value), f.as_of ?? null, type, url, f.source_title ?? null, ageConfidence(base, f.as_of),
-       f.quote ? `Source says: "${String(f.quote).slice(0, 240)}"` : null],
+      [c.id, metric, Number(f.value), f.as_of ?? null, type, url, f.source_title ?? null, ageConfidence(base, f.as_of), note],
     );
   }
 }
