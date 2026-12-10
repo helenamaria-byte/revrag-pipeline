@@ -6,12 +6,12 @@ import { api, errMsg } from "./api";
 export type TickEntry = { job_id: number; company: string; step: string; status: string; error?: string | null; at: number };
 type TickResponse = { processed: Omit<TickEntry, "at"> | null; remaining: number };
 
-const WORKERS = 2;
+const WORKERS = 5;
 const MAX_LOG = 200;
 
 /**
  * Drives the server-side job queue by calling POST /api/pipeline/tick from the browser
- * with 2 concurrent workers until no jobs remain or the user presses Stop.
+ * with 5 concurrent workers until no jobs remain or the user presses Stop.
  */
 export function useTickLoop(onFinished?: () => void) {
   const [running, setRunning] = useState(false);

@@ -5,7 +5,7 @@ import { decide, Confidence } from "./qualify";
 import { computeScore, WEIGHTS } from "./scoring";
 import { cagrFromPoints } from "./growth";
 import { waybackInstallHistory } from "./wayback";
-import { DEFAULT_ICP, Icp, STEPS, Step, segmentLabel } from "./constants";
+import { DEFAULT_ICP, Icp, Step, segmentLabel } from "./constants";
 import { REVRAG } from "@/config/revrag";
 
 type Company = { id: number; name: string; aliases: string[]; segment: string };
@@ -33,9 +33,35 @@ async function runIcp(runId: number | null): Promise<Icp> {
   return { ...DEFAULT_ICP, ...(r?.icp ?? {}) };
 }
 
-function nextStep(step: Step): Step | null {
-  const i = STEPS.indexOf(step);
-  return i >= 0 && i < STEPS.length - 1 ? STEPS[i + 1] : null;
+/**
+ * Step graph: apps → scale → qualify → (growth ‖ news ‖ contacts) → score → draft.
+ * The three research steps are independent, so they run in parallel on different workers;
+ * score is enqueued once (unique index jobs_join_once) when the last of them finishes.
+ */
+const PARALLEL: Step[] = ["growth", "news", "contacts"];
+
+async function enqueueNext(job: Job, companyId: number) {
+  const ins = (step: Step) =>
+    q(`INSERT INTO jobs(run_id, company_id, step) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, [job.run_id, companyId, step]);
+  if (job.step === "apps") return ins("scale");
+  if (job.step === "scale") return ins("qualify");
+  if (job.step === "qualify") {
+    for (const s of PARALLEL) await ins(s);
+    return;
+  }
+  if (PARALLEL.includes(job.step)) {
+    await q(
+      `INSERT INTO jobs(run_id, company_id, step)
+       SELECT $1, $2, 'score'
+       WHERE NOT EXISTS (
+         SELECT 1 FROM jobs WHERE company_id=$2 AND run_id IS NOT DISTINCT FROM $1
+           AND step = ANY($3) AND status IN ('pending','running'))
+       ON CONFLICT DO NOTHING`,
+      [job.run_id, companyId, PARALLEL],
+    );
+    return;
+  }
+  if (job.step === "score") return ins("draft");
 }
 
 export async function tick() {
@@ -69,10 +95,7 @@ export async function tick() {
     }
   }
   // move on to the next step even if this one failed for good: later steps degrade gracefully
-  const nxt = nextStep(job.step);
-  if (company && nxt && !stop) {
-    await q(`INSERT INTO jobs(run_id, company_id, step) VALUES ($1,$2,$3)`, [job.run_id, company.id, nxt]);
-  }
+  if (company && !stop) await enqueueNext(job, company.id);
   if (job.run_id) {
     await q(
       `UPDATE runs SET finished_at=now() WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM jobs WHERE run_id=$1 AND status IN ('pending','running'))`,
