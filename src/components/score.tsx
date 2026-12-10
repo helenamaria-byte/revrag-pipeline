@@ -6,24 +6,19 @@ export const WEIGHT_INFO: Record<string, { label: string; explain: string }> = {
   scale: {
     label: "Scale",
     explain:
-      "How far the sourced MAU (or install-band proxy ÷ 10) is above the bar, on a log scale: 1× bar = 40%, 10× = 80%, 100× = 100%. Multiplied by verdict confidence (high 1.0, medium 0.85, low 0.7).",
+      "The figure the verdict rests on (reported MAU/DAU/MTU, or installs ÷ 10 for a proxy lead), on a log scale against the bar, multiplied by verdict confidence.",
   },
-  growth: { label: "Growth", explain: "3-year CAGR from sourced data points only (never projections). 0% = 0, 50%+/yr = full marks." },
-  digital_intent: {
-    label: "Digital intent",
-    explain: "Number of news articles in the last 12 months (8+ = full) weighted by the share tagged digital or product.",
-  },
-  buying_signal: {
-    label: "Buying signal",
-    explain: "Strongest recent signal (funding, app launch, CX hiring, leadership hire, rating drop…), weighted by recency: ≤3 months full, ≤6 months 70%, ≤12 months 40%.",
-  },
-  engagement: {
-    label: "Engagement (DAU proxy)",
+  why_now: {
+    label: "Why now (RevRag-relevant)",
     explain:
-      "English Google Play reviews per day over the last 30 days, on a log scale: 1/day ≈ 13%, 20/day ≈ 57%, 200+/day = full. Shows how much people use the app day to day; it is not a user count.",
+      "Dated signals tied to RevRag use cases: review pain (KYC, support, loan status, collections), CX/service hiring, service transformation. Weighted by relevance (high 1, medium 0.4, low 0.15) and recency; each event counted once; top 3 only.",
   },
-  store_rank: { label: "Store rank", explain: "Best rank in an India Finance top chart: top 10 = full, top 50 = 70%, top 100 = 40%." },
-  contact: { label: "Contact", explain: "At least one sourced contact with a title was found." },
+  growth: { label: "Growth", explain: "CAGR between two sourced points of the same metric and scope, at least a year apart. Projections never count." },
+  digital_intent: { label: "Digital intent", explain: "Digital or product news in the last 12 months, capped so coverage volume can't dominate." },
+  engagement: {
+    label: "Engagement (Play review activity)",
+    explain: "Google Play English reviews per day over the sampled window. Corroborates app activity; not a user count.",
+  },
 };
 
 export function partLabel(k: string) {

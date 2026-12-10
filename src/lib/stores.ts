@@ -87,7 +87,21 @@ export async function playDetails(appId: string) {
     reviews_count: a.reviews ?? null,
     score: a.score ?? null,
     url: a.url,
+    // developer's own website as listed on Play (used to fill companies.website)
+    developer_website: (a as { developerWebsite?: string }).developerWebsite ?? null,
   };
+}
+
+/** Origin (scheme + host) of a URL, or null. e.g. https://www.hdfcbank.com/personal -> https://www.hdfcbank.com */
+export function originOf(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const u = new URL(/^https?:\/\//i.test(url) ? url : `https://${url}`);
+    if (!/\./.test(u.hostname)) return null;
+    return u.origin;
+  } catch {
+    return null;
+  }
 }
 
 export async function iosDetails(id: string) {

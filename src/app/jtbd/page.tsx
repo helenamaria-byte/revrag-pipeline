@@ -57,7 +57,7 @@ const STEPS: { title: string; body: string }[] = [
   },
   { title: "Score", body: "A 0–100 fit score with a visible breakdown; Play reviews per day is an engagement signal worth 10 points." },
   { title: "Draft", body: "A first-touch email using only facts we hold, with every insight's source listed. A person edits and approves it; nothing is sent by the app." },
-  { title: "Board and CSV", body: "Move accounts across the pipeline board and export a HubSpot-ready CSV." },
+  { title: "Board and CSV", body: "Move accounts across the pipeline board and export a research CSV of every account, or a CRM CSV of approved outreach only (verify the import mapping in a test portal)." },
 ];
 
 export default function JtbdPage() {

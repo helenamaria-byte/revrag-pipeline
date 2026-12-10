@@ -18,7 +18,8 @@ const MENU = [
 const GENERAL = [
   { href: "/pitch", label: "Pitch kit", icon: "pitch" },
   { href: "/jtbd", label: "Job to be done", icon: "bulb" },
-  { href: "/api/export", label: "Download CSV", icon: "download", external: true },
+  { href: "/api/export?kind=research", label: "Research export", icon: "download", external: true },
+  { href: "/api/export?kind=crm", label: "CRM export (approved)", icon: "download", external: true },
 ];
 
 function isActive(pathname: string, href: string) {
@@ -39,7 +40,7 @@ function NavItem({ item, pathname, onClick }: { item: { href: string; label: str
   );
   if (item.external) {
     return (
-      <a href={item.href} className={cls} title="Download CSV (HubSpot-ready)" onClick={onClick}>
+      <a href={item.href} className={cls} title={item.label} onClick={onClick}>
         {inner}
       </a>
     );

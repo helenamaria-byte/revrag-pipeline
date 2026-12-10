@@ -117,7 +117,7 @@ const DEMO: { t: string; page: string; say: string }[] = [
   { t: "1:40", page: "Company detail, draft editor", say: "“The email uses only facts we hold, and lists every insight with its source underneath.” Edit one word, click Approve. “Nothing is ever sent by the app. You copy it or open it in Gmail yourself.”" },
   { t: "2:00", page: "Rejected (/rejected)", say: "“Just as important: what we dropped and why.” Show one below bar and one no public data found. “No invented numbers. If we can't find it, we say so.”" },
   { t: "2:15", page: "Pipeline (/pipeline)", say: "Move the company you approved from qualified to ready to contact; add an owner." },
-  { t: "2:25", page: "Shortlist or Dashboard", say: "Click Download CSV (HubSpot-ready). “Company, scale, source, contact, score, draft: straight into the CRM.”" },
+  { t: "2:25", page: "Shortlist or Dashboard", say: "Click CRM export (approved). “Only qualified accounts with a sourced contact and an approved draft leave the tool.”" },
   { t: "2:35", page: "Dashboard → Add a company", say: "Type a company that is not in the seed list (pick one live, ideally from Discover from charts), click Add and run, watch its steps complete. “New input, same rules.” Open its detail page when done, or show the steps running if time is short." },
   { t: "3:00", page: "Close", say: "“A sourced shortlist, the people, and a first email: minutes, not days. Every claim links to its source.”" },
 ];

@@ -25,5 +25,5 @@ import { stepApps, stepQualify, stepScore } from "../src/lib/pipeline";
       }
     }
   };
-  await Promise.all([worker(), worker(), worker(), worker()]);
+  await Promise.all(Array.from({ length: 8 }, worker));
 })();
