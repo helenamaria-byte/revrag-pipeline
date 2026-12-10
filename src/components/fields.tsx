@@ -194,7 +194,7 @@ export function EvidenceQualityTag({ q }: { q: EvidenceQuality | null | undefine
 }
 
 function reviewText(r: ScoreItem["review"]) {
-  return r ? `${r.count} of ${r.total} low-star reviews` : null;
+  return r && r.total > 0 ? `${Math.round((r.count / r.total) * 100)}% of low-star reviews (${r.count} of ${r.total})` : null;
 }
 
 /** Strongest dated, sourced reason to act (the top why-now event that earned points). */

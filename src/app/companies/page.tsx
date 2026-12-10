@@ -284,6 +284,12 @@ function CompaniesInner() {
                   </td>
                   <td className="min-w-64 max-w-sm px-3 py-2.5">
                     <WhyNowLine detail={c.score_detail} compact />
+                    {c.top_pain && (
+                      <div className="mt-0.5 text-[11px] text-gray-500" title="Share of classified 1–2★ Play reviews mentioning this theme">
+                        Top pain: <span className="font-medium text-gray-700">{c.top_pain.label}</span> · {pct(c.top_pain.share)} of low-star reviews
+                        {c.top_pain.count != null && c.top_pain.total ? ` (${c.top_pain.count} of ${c.top_pain.total})` : ""}
+                      </div>
+                    )}
                   </td>
                   <td className="px-3 py-2.5 text-right">
                     <ScoreButton total={c.score_total} detail={c.score_detail} />
@@ -340,7 +346,7 @@ function CompanyTile({ c }: { c: CompanyRow }) {
         {c.top_pain && (
           <span title="Share of classified 1–2★ Play reviews mentioning this theme">
             Top pain: <span className="font-medium text-gray-800">{c.top_pain.label}</span>{" "}
-            {c.top_pain.count != null && c.top_pain.total ? `(${c.top_pain.count} of ${c.top_pain.total} low-star reviews)` : `· ${pct(c.top_pain.share)}`}
+            · {pct(c.top_pain.share)} of low-star reviews{c.top_pain.count != null && c.top_pain.total ? ` (${c.top_pain.count} of ${c.top_pain.total})` : ""}
           </span>
         )}
       </div>
