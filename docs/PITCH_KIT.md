@@ -10,13 +10,13 @@ RevRag's AI agents create the most value at companies with millions of active us
 
 ## 3-minute demo script
 
-Before the demo: log in, make sure the run below has finished, and keep one browser tab open on the dashboard. Pick the company names you will click from **your own test run** (see the table at the end). Do not name a result you have not seen in the app.
+Before the demo: make sure the run below has finished, and keep one browser tab open on the dashboard. Pick the company names you will click from **your own test run** (see the table at the end). Do not name a result you have not seen in the app.
 
 | Time | Page | Click / say |
 |---|---|---|
 | 0:00 | **Dashboard** (`/`) | "This is the ICP: Indian BFSI, all ten segments, scale bar 1M monthly active users." Point at the KPI row: candidates, passed, rejected, no data, drafts awaiting review. |
 | 0:15 | Dashboard | Click **Run pipeline** (or show the finished run). "Every company goes through eight steps: find its apps, estimate scale, qualify, then growth, news, contacts, score, draft. Each step is one small job, so it runs inside serverless time limits." Point at the live progress list. |
-| 0:40 | **Shortlist** (`/shortlist`) | "These cleared the bar." Point at one row: MAU estimate, proxy type, confidence badge, source link. Hover the score to show the breakdown. Toggle **rank by scale** and back. |
+| 0:40 | **Shortlist** (`/shortlist`) | "These cleared the bar." Point at one row: MAU estimate, proxy type, confidence badge, source link, precise Play installs and reviews/day (engagement). Hover the score to show the breakdown. Toggle **rank by scale** and back. |
 | 1:00 | **Company detail** (`/company/[id]`) — pick a pass with a contact | Scroll through: **estimates** with sources ("click any number, it opens the page it came from"); **growth chart** ("solid line is sourced, dashed is a projection, formula shown"); **articles** and **signals**; **contacts** with source and title; **score breakdown**. |
 | 1:40 | Company detail, draft editor | "The email uses only facts we hold, and lists every insight with its source underneath." Edit one word, click **Approve**. "Nothing is ever sent by the app. You copy it or open it in Gmail yourself." |
 | 2:00 | **Rejected** (`/rejected`) | "Just as important: what we dropped and why." Show one `below bar` and one `no public data found`. "No invented numbers. If we can't find it, we say so." |
@@ -31,10 +31,10 @@ Backup if the network or Gemini quota fails live: use the run already in the dat
 
 1. **Problem.** RevRag's value scales with users. Finding BFSI accounts with real scale is slow, manual and unsourced.
 2. **Who it's for / JTBD.** RevRag SDRs and GTM lead. "Show me only accounts with 1M+ real users, why, who to talk to and what to say."
-3. **How it works.** ICP → candidates (seed + live India Finance charts) → scale from public proxies (reported MAU, Play installs, iOS ratings, chart rank as support) → pass / needs review / reject with reason → growth, news, signals, contacts → fit score → draft → board and CSV.
+3. **How it works.** ICP → candidates (seed + live India Finance charts) → scale from public proxies (reported MAU/DAU first, then Google Play's precise install count; customer counts never qualify on their own; chart rank only as support) → engagement from Play reviews per day → pass / needs review / reject with reason → growth, news, signals, contacts → fit score → draft → board and CSV.
 4. **Live demo.** The 3-minute script above.
 5. **Trust.** No invented data: every number and person links to a source, Gemini claims without a grounding citation are dropped, projections are labelled, rejected list shows reasons, `npm run verify` checks it, and no email is ever sent automatically.
-6. **Roadmap.** Daily store snapshots build real growth curves over time; alert-driven re-scoring when a new signal lands; CRM sync (HubSpot API instead of CSV); reply-rate feedback into the score weights.
+6. **Roadmap.** Daily snapshots of Play's precise install count already measure Android downloads per month and build real growth curves over time; Tracxn funding data for signals and discovery (needs an API token); alert-driven re-scoring when a new signal lands; CRM sync (HubSpot API instead of CSV); reply-rate feedback into the score weights.
 
 ## Before and after (estimate)
 
@@ -51,7 +51,7 @@ These are estimates, not measurements.
 ## Likely judge questions
 
 **How accurate are the MAU numbers?**
-They are public proxies, not audited figures, and the app says so on every page. Each estimate shows its proxy type, source URL, date and a confidence label. Company-reported MAU is high confidence; press is medium (low if old); install bands are low to medium. Install bands count downloads, so we require 10× the bar before calling an account a likely pass, and send 1×–10× to "needs review" instead of guessing. The point is to focus sales effort, and a human checks the evidence before outreach.
+They are public proxies, not audited figures, and the app says so on every page. Each estimate shows its proxy type, source URL, date and a confidence label. Company-reported MAU is high confidence; press is medium (low if old); install bands are low to medium. Installs count downloads, so we require 10× the bar (10M+ precise Play installs) before calling an account a likely pass, and send 1×–10× to "needs review" instead of guessing. Customer counts never pass a company on their own: a bank's customers include branch-only users. Daily use is shown two ways: published DAU/MAU stickiness where a company reports both, and Play reviews per day as a relative engagement signal (10 of 100 score points), never converted into a user count. The point is to focus sales effort, and a human checks the evidence before outreach.
 
 **Do you scrape LinkedIn?**
 No. Contacts come only from Google-grounded public sources such as press releases, news and company pages, and we keep a person only if their name and title appear in that cited source. A LinkedIn URL is stored only if it shows up as a public search result. We never look for or guess email addresses.
