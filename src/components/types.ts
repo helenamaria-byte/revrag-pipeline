@@ -27,6 +27,10 @@ export type CompanyRow = {
   best_rank: number | null;
   best_rank_chart: string | null;
   stickiness: number | null;
+  /** Modeled MAU/DAU when the company does not report one (lib/proxy). */
+  modeled_mau?: { value: number; low: number; high: number } | null;
+  modeled_dau?: { value: number; low: number; high: number } | null;
+  modeled_conf?: Conf | null;
   cagr: number | null;
   articles_count: number;
   top_signal: { type: string; summary: string; url: string } | null;
@@ -114,7 +118,12 @@ export type CompanyDetail = {
     source_title: string | null;
     confidence: Conf | null;
     method_note: string | null;
+    why?: string[];
   }[];
+  /** Bullet highlights explaining the verdict's confidence level. */
+  verdict_why?: string[] | null;
+  /** Modeled MAU/DAU (see lib/proxy). */
+  modeled?: import("@/lib/proxy").ModeledScale | null;
   qualification: {
     verdict: Verdict | null;
     reason: string | null;
@@ -131,6 +140,7 @@ export type CompanyDetail = {
     confidence: Conf | null;
     is_projection: boolean;
     method_note: string | null;
+    why?: string[];
   }[];
   cagr: number | string | null;
   /** Android-only downloads per month measured from daily Play snapshots. */
@@ -156,6 +166,7 @@ export type CompanyDetail = {
     confidence: Conf | null;
     source_type?: "search" | "article" | string | null;
     evidence?: string | null;
+    why?: string[];
   }[];
   feedback?: Feedback | null;
   score: { total: number; breakdown: { parts: Record<string, number>; weights: Record<string, number> } | null } | null;

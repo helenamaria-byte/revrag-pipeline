@@ -50,6 +50,7 @@ export type Decision = {
   best_estimate_id: number | null;
   stickiness: number | null;
   stickiness_pair: StickinessPair | null;
+  why: string[]; // 2–5 plain-English bullets: what drove this confidence and what would raise it
 };
 
 const CONF_ORDER: Record<Confidence, number> = { low: 1, medium: 2, high: 3 };
@@ -92,6 +93,49 @@ export function fmt(n: number | null | undefined): string {
   if (n >= 1e3) return (n / 1e3).toFixed(0) + "K";
   return String(n);
 }
+
+/** Plain-English name for an estimate's source type. */
+export const SOURCE_LABEL: Record<string, string> = {
+  company_reported: "company-reported",
+  press_reported: "press-reported",
+  analytics_estimate: "analytics estimate",
+  install_band: "Google Play install count",
+  review_velocity: "Google Play review rate",
+  ratings_volume: "App Store ratings count",
+  chart_rank: "India Finance chart rank",
+};
+export const sourceLabel = (t: string | null | undefined) => SOURCE_LABEL[t ?? ""] ?? String(t ?? "unknown source").replace(/_/g, " ");
+
+/** Starting confidence for a reported figure by source type (pipeline stepScale), before the age rule. */
+export function baseConfidence(proxyType: string | null | undefined): Confidence | null {
+  if (proxyType === "company_reported") return "high";
+  if (proxyType === "press_reported") return "medium";
+  if (proxyType === "analytics_estimate") return "low";
+  return null;
+}
+
+/** One bullet saying why a reported figure starts where it does. */
+export function sourceStartWhy(proxyType: string): string | null {
+  if (proxyType === "company_reported") return "Company-reported figures (investor deck, annual report) start high";
+  if (proxyType === "press_reported") return "Press-reported figures start medium: the company didn't publish it itself";
+  if (proxyType === "analytics_estimate") return "Analytics estimates start low: modelled by a third party, not measured";
+  return null;
+}
+
+/** Pipeline marks a recent press MAU/DAU backed by live store data as high and notes it in method_note. */
+export const isCorroborated = (note: string | null | undefined) => /Upgraded to high: recent and corroborated/i.test(note ?? "");
+export const CORROBORATED_WHY = "Press figure upgraded to high: recent and backed by live Play installs plus rank or reviews";
+
+/** Age bullet for a figure, matching pipeline's rule (2+ years old → low). Null when the age doesn't matter. */
+export function ageWhy(asOf: string | null | undefined, proxyType: string, nowYear = new Date().getFullYear()): string | null {
+  const y = yearOf(asOf);
+  if (!y) return baseConfidence(proxyType) ? "No date on the figure, so its freshness can't be checked" : null;
+  if (y <= nowYear - 2 && baseConfidence(proxyType) && baseConfidence(proxyType) !== "low")
+    return `Dated ${y}: figures 2+ years old are marked low`;
+  return null;
+}
+
+const RAISE_HIGH = "A company-reported MAU from the last year would make this high";
 
 /** A figure is fresh when its as_of year is this year or last year (≈ the last 18 months). Unknown dates are not fresh. */
 export function isFresh(asOf: string | null | undefined, now = new Date()): boolean {
@@ -182,6 +226,24 @@ export function decide(bar: number, estimates: EstimateIn[], s: StoreIn, rankTop
   const stickiness = pair ? pair.dau / pair.mau : null;
   const common = { stickiness, stickiness_pair: pair };
 
+  // Why-bullets (presentation only: never feed back into the decision).
+  const nowYear = now.getFullYear();
+  const compact = (xs: (string | null | false | undefined)[]) => xs.filter((x): x is string => !!x).slice(0, 5);
+  const asOfTxt = (e: EstimateIn) => (e.as_of ? `as of ${e.as_of}` : "undated");
+  const short = (x: string) => (x.length > 30 ? x.slice(0, 27) + "..." : x);
+  const based = (a: Activity) =>
+    `Based on ${fmt(a.value)} ${a.kind}${a.scope ? ` for ${short(a.scope)}` : ""}, ${sourceLabel(a.e.proxy_type)}, ${asOfTxt(a.e)}`;
+  const startWhy = (e: EstimateIn) => (isCorroborated(e.method_note) ? CORROBORATED_WHY : sourceStartWhy(e.proxy_type));
+  const staleWhy = (e: EstimateIn) =>
+    yearOf(e.as_of) ? `Dated ${yearOf(e.as_of)}: older than last year, so stale and capped at low` : "Undated, so it can't count as current: capped at low";
+  const rankUpWhy = (from: Confidence) =>
+    !inTop
+      ? null
+      : from === "high"
+        ? `Also ranked #${s.best_rank} in an India Finance chart (already high, so no change)`
+        : `Ranked #${s.best_rank} in an India Finance chart (top ${rankTopN}): raises confidence one level`;
+  const rankNoEffectWhy = inTop ? `Chart rank #${s.best_rank} doesn't change this: rank never qualifies on its own` : null;
+
   // Most recent first; within the same year company-wide before product, then confidence, then the larger number.
   const byRecency = (a: Activity, b: Activity) =>
     b.year - a.year ||
@@ -212,6 +274,16 @@ export function decide(bar: number, estimates: EstimateIn[], s: StoreIn, rankTop
     return {
       verdict: "pass", evidence_class: "reported_activity", evidence_scope: a.scope,
       reason: reason + staleNote(a) + rankNote, confidence: conf, best_estimate_id: a.e.id, ...common,
+      why: compact([
+        based(a),
+        a.kind === "DAU" && "Monthly actives are always at least daily actives, so MAU clears the bar too",
+        a.kind === "MTU" && "Transacting users are a subset of monthly actives, so MAU clears the bar too",
+        a.scope && "Covers one product only: a lower bound, so the whole company is at least this big",
+        startWhy(a.e),
+        rankUpWhy(a.e.confidence),
+        conf !== "high" && RAISE_HIGH,
+        `Dated ${a.year}: within the last ~18 months, so it counts as current`,
+      ]),
     };
   }
 
@@ -225,11 +297,25 @@ export function decide(bar: number, estimates: EstimateIn[], s: StoreIn, rankTop
         verdict: "needs_review", evidence_class: "needs_review", evidence_scope: null,
         reason: `Reported ${describe(a)} is below the ${fmt(bar)} bar, but Play Store shows ${s.play_band} installs: check whether it covers the whole company.${rankNote}`,
         confidence: "low", best_estimate_id: a.e.id, ...common,
+        why: compact([
+          `Reported ${fmt(a.value)} MAU (${sourceLabel(a.e.proxy_type)}, ${asOfTxt(a.e)}) is below the ${fmt(bar)} bar`,
+          `Play Store shows ${s.play_band} installs, at least the bar in downloads`,
+          "The MAU may cover only part of the business, so confidence is low",
+          rankNoEffectWhy,
+          "A recent, company-wide MAU figure would settle this",
+        ]),
       };
     return {
       verdict: "fail_below_bar", evidence_class: "below_bar", evidence_scope: null,
       reason: `${describe(a)} is below the ${fmt(bar)} bar.`,
       confidence: a.e.confidence, best_estimate_id: a.e.id, ...common,
+      why: compact([
+        based(a),
+        `Below the ${fmt(bar)} bar, and no large Play install base contradicts it`,
+        startWhy(a.e),
+        inTop && `Chart rank #${s.best_rank} doesn't raise confidence in a below-bar figure`,
+        a.e.confidence !== "high" && RAISE_HIGH,
+      ]),
     };
   }
 
@@ -243,11 +329,25 @@ export function decide(bar: number, estimates: EstimateIn[], s: StoreIn, rankTop
         verdict: "pass", evidence_class: "reported_activity", evidence_scope: null,
         reason: `${describe(a)} clears the ${fmt(bar)} bar, but the figure is stale (as of ${when}); Play Store shows ${s.play_band} installs today.${rankNote}`,
         confidence: "low", best_estimate_id: a.e.id, ...common,
+        why: compact([
+          based(a),
+          staleWhy(a.e),
+          `Play Store shows ${s.play_band} installs today, which supports it`,
+          inTop && `Chart rank #${s.best_rank} doesn't lift a stale figure`,
+          "A reported MAU or DAU from the last year would raise this",
+        ]),
       };
     return {
       verdict: "needs_review", evidence_class: "needs_review", evidence_scope: null,
       reason: `${describe(a)} would clear the ${fmt(bar)} bar, but the figure is stale (as of ${when}) and no current install base supports it.${rankNote}`,
       confidence: "low", best_estimate_id: a.e.id, ...common,
+      why: compact([
+        based(a),
+        staleWhy(a.e),
+        `No current install base backs it: Play installs are under ${fmt(bar)} or missing`,
+        rankNoEffectWhy,
+        "A reported MAU or DAU from the last year would resolve this",
+      ]),
     };
   }
   const staleMauLow = mau.find((a) => !a.fresh);
@@ -257,6 +357,13 @@ export function decide(bar: number, estimates: EstimateIn[], s: StoreIn, rankTop
       verdict: "needs_review", evidence_class: "needs_review", evidence_scope: null,
       reason: `Reported ${describe(a)} is below the ${fmt(bar)} bar, but the figure is stale (as of ${a.e.as_of ?? "unknown date"})${installsBig ? ` and Play Store shows ${s.play_band} installs` : ""}: check whether it covers the whole company today.${rankNote}`,
       confidence: "low", best_estimate_id: a.e.id, ...common,
+      why: compact([
+        `Reported ${fmt(a.value)} MAU (${sourceLabel(a.e.proxy_type)}, ${asOfTxt(a.e)}) is below the ${fmt(bar)} bar`,
+        staleWhy(a.e),
+        installsBig && `Play Store shows ${s.play_band} installs, more than the bar in downloads`,
+        "An old figure can't fail a company today, so it needs a check",
+        "A recent, company-wide MAU figure would settle this",
+      ]),
     };
   }
 
@@ -281,6 +388,21 @@ export function decide(bar: number, estimates: EstimateIn[], s: StoreIn, rankTop
           (usersSupport ? `; ${fmt(Number(usersEst!.value_numeric))} reported ${usersEst!.metric} (not monthly actives)` : "") +
           `. ≥ ${fmt(bar)} MAU rests on an unvalidated 10:1 installs-to-MAU assumption; this is not a reported-MAU pass.${rankNote}`,
         confidence: conf, best_estimate_id: installEst?.id ?? null, ...common,
+        why: (() => {
+          const raisers = [
+            inTop && `chart rank #${s.best_rank} (top ${rankTopN})`,
+            iosStrong && `${fmt(s.ios_ratings)} App Store ratings`,
+            usersSupport && `${fmt(Number(usersEst!.value_numeric))} reported ${usersEst!.metric} (5×+ the bar)`,
+          ].filter((x): x is string => !!x);
+          return compact([
+            `No reported MAU, DAU or MTU; Play Store shows ${s.play_band} installs (10×+ the ${fmt(bar)} bar)`,
+            "Installs are cumulative downloads; the 10:1 installs-to-MAU ratio is unvalidated, so it starts low",
+            raisers.length
+              ? `Raised to medium by ${raisers.join(", ")}`
+              : `Stays low: no top-${rankTopN} chart rank, 50K+ iOS ratings or 5×-bar user count`,
+            "A proxy lead caps at medium; a reported MAU would make this high",
+          ]);
+        })(),
       };
     }
     if (installs >= bar && usersSupport) {
@@ -290,6 +412,13 @@ export function decide(bar: number, estimates: EstimateIn[], s: StoreIn, rankTop
         verdict: "needs_review", evidence_class: "needs_review", evidence_scope: null,
         reason: `Play Store shows only ${s.play_band} installs. ${fmt(Number(usersEst!.value_numeric))} reported ${usersEst!.metric} is not the same as monthly app users, so this needs a reported MAU or a human check.${rankNote}`,
         confidence: "low", best_estimate_id: usersEst!.id, ...common,
+        why: compact([
+          `Play Store shows ${s.play_band} installs: under 10× the bar, too few to infer ${fmt(bar)} actives`,
+          `${fmt(Number(usersEst!.value_numeric))} reported ${usersEst!.metric}: registered accounts, not monthly app users`,
+          "Registered users never qualify a company on their own, so confidence is low",
+          rankNoEffectWhy,
+          "A reported MAU or DAU would resolve this",
+        ]),
       };
     }
     if (installs >= bar) {
@@ -297,12 +426,25 @@ export function decide(bar: number, estimates: EstimateIn[], s: StoreIn, rankTop
         verdict: "needs_review", evidence_class: "needs_review", evidence_scope: null,
         reason: `Play Store shows ${s.play_band} installs: enough downloads, but too few to infer ${fmt(bar)} monthly actives without a reported figure.${rankNote}`,
         confidence: "low", best_estimate_id: installEst?.id ?? null, ...common,
+        why: compact([
+          `Play Store shows ${s.play_band} installs: under 10× the bar, too few to infer ${fmt(bar)} actives`,
+          "Installs are cumulative downloads, not monthly actives, so confidence is low",
+          rankNoEffectWhy,
+          "A reported MAU or DAU would resolve this",
+        ]),
       };
     }
     return {
       verdict: "fail_below_bar", evidence_class: "below_bar", evidence_scope: null,
       reason: `Play Store shows only ${s.play_band} installs, below the ${fmt(bar)} MAU bar even if every install were active.`,
       confidence: "medium", best_estimate_id: installEst?.id ?? null, ...common,
+      why: compact([
+        `Play Store shows only ${s.play_band} installs, below the ${fmt(bar)} bar`,
+        "Even if every install were active, MAU couldn't reach the bar",
+        "Medium, not high: users on web or other apps aren't counted here",
+        rankNoEffectWhy,
+        "A company-reported MAU above the bar would overturn this",
+      ]),
     };
   }
 
@@ -311,6 +453,12 @@ export function decide(bar: number, estimates: EstimateIn[], s: StoreIn, rankTop
       verdict: "needs_review", evidence_class: "needs_review", evidence_scope: null,
       reason: `Only an App Store app was found (${fmt(s.ios_ratings)} ratings). iOS does not publish install counts, so scale cannot be judged without a reported figure.${rankNote}`,
       confidence: "low", best_estimate_id: estimates.find((e) => e.proxy_type === "ratings_volume")?.id ?? null, ...common,
+      why: compact([
+        `Only an App Store app was found (${fmt(s.ios_ratings)} ratings), no Play Store app`,
+        "Apple doesn't publish install counts, so scale can't be measured",
+        rankNoEffectWhy,
+        "Low until a reported MAU or a matching Play Store app is found",
+      ]),
     };
   }
 
@@ -319,6 +467,11 @@ export function decide(bar: number, estimates: EstimateIn[], s: StoreIn, rankTop
       verdict: "needs_review", evidence_class: "needs_review", evidence_scope: null,
       reason: `No app-store install data or MAU found; ${fmt(Number(usersEst!.value_numeric))} reported ${usersEst!.metric} suggests scale, but registered users are not monthly actives.`,
       confidence: "low", best_estimate_id: usersEst!.id, ...common,
+      why: compact([
+        "No app-store install data and no reported MAU or DAU",
+        `${fmt(Number(usersEst!.value_numeric))} reported ${usersEst!.metric} is 5×+ the bar, but sign-ups aren't monthly actives`,
+        "Low: a reported MAU or DAU would resolve this",
+      ]),
     };
   }
 
@@ -326,6 +479,12 @@ export function decide(bar: number, estimates: EstimateIn[], s: StoreIn, rankTop
     verdict: "fail_no_data", evidence_class: "no_data", evidence_scope: null,
     reason: "No public data found: no matched store app with usable figures and no sourced MAU/DAU/user figure.",
     confidence: null, best_estimate_id: null, ...common,
+    why: compact([
+      "No matched store app and no sourced MAU, DAU or user figure",
+      usersEst && `${fmt(Number(usersEst.value_numeric))} reported ${usersEst.metric} is under 5× the bar, too weak to judge`,
+      s.best_rank != null && `Chart rank #${s.best_rank} alone never qualifies a company`,
+      "No confidence level: there is nothing to judge yet",
+    ]),
   };
 }
 

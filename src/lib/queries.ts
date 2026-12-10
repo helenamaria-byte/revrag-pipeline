@@ -1,6 +1,9 @@
 import { q, one } from "./db";
 import { cagrFromPoints } from "./growth";
-import { getSender } from "./settings";
+import { getIcp, getSender } from "./settings";
+import { explainContact, explainEstimate, explainGrowth, explainVerdict } from "./explain";
+import { fmt } from "./qualify";
+import { modeledScaleAll, modeledScaleFor } from "./proxy-data";
 import { deriveReadiness, nextAction, MANUAL_STAGES, Readiness } from "./readiness";
 
 const WHY_NOW_SQL = (companyRef: string) => `
@@ -121,8 +124,18 @@ export async function listCompanies(filter: { segments?: string[]; verdicts?: st
     ? await q(`SELECT company_id, year, metric, value_numeric, is_projection FROM growth_points WHERE company_id = ANY($1)`, [ids])
     : [];
   const sender = await getSender();
+  const modeled = await modeledScaleAll().catch(() => new Map());
   return rows.map(({ review_note, ...r }) => ({
     ...r,
+    // Compact modeled figures for list views; null when the company reports the figure itself.
+    ...(() => {
+      const m = modeled.get(r.id);
+      return {
+        modeled_mau: m?.mau && !m.reported.mau ? m.mau : null,
+        modeled_dau: m?.dau && !m.reported.dau ? m.dau : null,
+        modeled_conf: m?.confidence ?? null,
+      };
+    })(),
     cagr: cagrFromPoints(pts.filter((p) => p.company_id === r.id)).cagr,
     review_activity: parseReviewActivity(r.review_per_day ?? null, review_note ?? null),
     draft: r.draft_id ? { id: r.draft_id, status: r.draft_status, revision: r.draft_revision } : null,
@@ -184,11 +197,43 @@ export async function companyDetail(id: number) {
     currentDraft?.status ?? null,
     sender,
   );
+  // "Why" bullets for every confidence label, recomputed from the current evidence (pure functions).
+  const icp = await getIcp().catch(() => null);
+  const bar = Number(qualification?.mau_bar) || icp?.mau_bar || 1_000_000;
+  const liveSnap = (store: string) => apps.find((a) => a.store === store && a.verified_match && a.snapshot)?.snapshot ?? null;
+  const play = liveSnap("play");
+  const ios = liveSnap("ios");
+  const ranks = apps.map((a) => a.snapshot?.chart_rank).filter((r): r is number => r != null);
+  const playCount = play?.max_installs != null ? Number(play.max_installs) : play?.min_installs != null ? Number(play.min_installs) : null;
+  let verdictWhy: { confidence: string | null; why: string[] } | null = null;
+  try {
+    verdictWhy = qualification
+      ? explainVerdict(
+          bar,
+          estimates.map((e) => ({ ...e, value_numeric: e.value_numeric == null ? null : Number(e.value_numeric) })),
+          {
+            play_min_installs: playCount,
+            play_band: play?.max_installs != null ? `${fmt(Number(play.max_installs))} (page label ${play.installs_band})` : (play?.installs_band ?? null),
+            ios_ratings: ios?.ratings_count != null ? Number(ios.ratings_count) : null,
+            best_rank: ranks.length ? Math.min(...ranks) : null,
+          },
+          icp?.rank_boost_top_n ?? 100,
+        )
+      : null;
+  } catch {
+    verdictWhy = null;
+  }
   return {
     ...ready,
+    modeled: await modeledScaleFor(company.id, bar).catch(() => null),
+    // Only trust the recomputed bullets when they describe the stored decision.
+    verdict_why: verdictWhy && verdictWhy.confidence === (qualification?.confidence ?? null) ? verdictWhy.why : null,
     why_now: whyNow?.why_now ?? null,
     review_activity: rv ? parseReviewActivity(rv.value_numeric, rv.method_note) : null,
-    company, apps, estimates, qualification, growth, articles, signals, contacts, score, drafts, pipeline, jobs,
+    company, apps, qualification, articles, signals, score, drafts, pipeline, jobs,
+    estimates: estimates.map((e) => ({ ...e, why: explainEstimate(e) })),
+    contacts: contacts.map((c) => ({ ...c, why: explainContact(c) })),
+    growth: growth.map((g) => ({ ...g, why: explainGrowth(g) })),
     downloads: downloads ?? null,
     feedback: feedback ?? null,
     cagr: cagrFromPoints(growth).cagr,

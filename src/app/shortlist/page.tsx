@@ -226,6 +226,11 @@ export default function ShortlistPage() {
                       {c.mau_metric && <span className="text-xs text-gray-500">{c.mau_metric}</span>}
                       <ConfBadge confidence={c.confidence} />
                     </div>
+                    {c.modeled_mau && (
+                      <div className="mt-0.5 text-xs text-violet-700" title={`Modeled from store and engagement signals: ${fmt(c.modeled_mau.low)} – ${fmt(c.modeled_mau.high)} (${c.modeled_conf ?? "low"} confidence). Not a published figure.`}>
+                        ~{fmt(c.modeled_mau.value)} MAU modeled{c.modeled_dau ? ` · ~${fmt(c.modeled_dau.value)} DAU` : ""}
+                      </div>
+                    )}
                     <div className="text-xs text-gray-500">
                       {proxyLabel(c.mau_proxy)}
                       {c.mau_as_of && <> · {c.mau_as_of}</>}

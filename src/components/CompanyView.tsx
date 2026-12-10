@@ -7,10 +7,12 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { PIPELINE_STAGES, segmentLabel } from "@/lib/constants";
 import { fmt } from "@/lib/qualify";
 import { WEIGHTS } from "@/lib/scoring";
+import { CONFIDENCE_LEGEND } from "@/lib/explain";
 import { api, errMsg } from "./api";
 import { DraftEditor } from "./DraftEditor";
 import { GrowthSection } from "./GrowthChart";
 import { ScoreBars } from "./score";
+import { ConfWhy, ModeledScaleCard, WhyList } from "./ScaleModel";
 import { TickProgress } from "./TickProgress";
 import type { CompanyDetail, Draft, Feedback } from "./types";
 import { num } from "./types";
@@ -130,6 +132,12 @@ export function CompanyView() {
               {company.website && <ExtLink href={company.website} className="text-xs" />}
             </div>
             {q?.reason && <p className="mt-3 max-w-3xl text-sm text-gray-700">{q.reason}</p>}
+            {!!data.verdict_why?.length && (
+              <div className="mt-3 max-w-3xl rounded-2xl bg-gray-50 px-4 py-3">
+                <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-500">Why {q?.confidence ?? ""} confidence</div>
+                <WhyList bullets={data.verdict_why} className="text-sm" />
+              </div>
+            )}
             {!q && <p className="mt-3 text-sm text-gray-500">Not qualified yet. Press Rerun to run the pipeline on this company.</p>}
             <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500">
               {num(q?.mau_bar) != null && <span>MAU bar: {fmt(num(q?.mau_bar))}</span>}
@@ -162,6 +170,7 @@ export function CompanyView() {
       {tab === "overview" && (
         <div className="space-y-6">
           <OverviewStats data={data} />
+          <ModeledScaleCard model={data.modeled} />
           <div className="grid gap-6 lg:grid-cols-2">
             <Card title={data.score ? `Score breakdown · ${data.score.total}/100` : "Score breakdown"}>
               {data.score?.breakdown ? (
@@ -249,6 +258,7 @@ export function CompanyView() {
 
       {tab === "evidence" && (
         <div className="space-y-6">
+          <ConfidenceLegend />
           <EvidenceTables data={data} />
           <Card title="Job status">
             {data.jobs.length === 0 ? (
@@ -290,6 +300,7 @@ function StatTile({
   source,
   sourceLabel,
   note,
+  modeled,
 }: {
   label: string;
   value: ReactNode;
@@ -297,9 +308,23 @@ function StatTile({
   source?: string | null;
   sourceLabel?: string | null;
   note?: ReactNode;
+  /** Shown when there is no sourced value: a modeled figure, explained in the Modeled MAU / DAU card. */
+  modeled?: { value: string; note: string } | null;
 }) {
   // Never show a number without its source.
   const has = value != null && value !== "" && !!source;
+  if (!has && modeled) {
+    return (
+      <div className="flex flex-col justify-between gap-3 rounded-3xl border border-dashed border-violet-200 bg-white p-5 shadow-xs">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm font-medium text-gray-600">{label}</span>
+          <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-violet-700">modeled</span>
+        </div>
+        <div className="text-3xl font-semibold tracking-tight text-gray-900">{modeled.value}</div>
+        <div className="text-xs text-gray-500">{modeled.note}</div>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-col justify-between gap-3 rounded-3xl border border-gray-200/70 bg-white p-5 shadow-xs">
       <div className="flex items-center justify-between gap-2">
@@ -324,6 +349,11 @@ function OverviewStats({ data }: { data: CompanyDetail }) {
   const playUrl = play ? (play.url ?? play.snapshot?.source_url ?? null) : null;
   const playAny = data.apps.find((a) => a.store === "play") ?? null;
   const perMonth = num(data.downloads?.per_month);
+  const m = data.modeled;
+  const modeledOf = (r: { value: number; low: number; high: number } | null | undefined, reported: boolean | undefined) =>
+    r && !reported
+      ? { value: `~${fmt(r.value)}`, note: `Not published · modeled range ${fmt(r.low)} – ${fmt(r.high)} · ${m?.confidence ?? "low"} confidence (see below)` }
+      : null;
   const estVal = (e: Estimate | null) => (e ? (num(e.value_numeric) != null ? fmt(num(e.value_numeric)) : e.value_band) : null);
 
   return (
@@ -335,6 +365,7 @@ function OverviewStats({ data }: { data: CompanyDetail }) {
         source={mau?.source_url}
         sourceLabel={mau?.source_title}
         note={mau ? `${mau.proxy_type.replace(/_/g, " ")}${mau.as_of ? ` · as of ${mau.as_of}` : ""}` : null}
+        modeled={modeledOf(m?.mau, m?.reported.mau)}
       />
       <StatTile
         label="Daily active users"
@@ -343,6 +374,7 @@ function OverviewStats({ data }: { data: CompanyDetail }) {
         source={dau?.source_url}
         sourceLabel={dau?.source_title}
         note={dau ? `${dau.proxy_type.replace(/_/g, " ")}${dau.as_of ? ` · as of ${dau.as_of}` : ""}` : "DAU not published"}
+        modeled={modeledOf(m?.dau, m?.reported.dau)}
       />
       <StatTile
         label="DAU / MAU stickiness"
@@ -563,9 +595,9 @@ function ContactsPanel({ contacts }: { contacts: CompanyDetail["contacts"] }) {
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             {c.persona && <Badge tone="indigo">{c.persona}</Badge>}
-            <ConfBadge confidence={c.confidence} />
             {c.source_type === "article" && <Badge tone="amber">from article</Badge>}
           </div>
+          <ConfWhy confidence={c.confidence} why={c.why} />
           {c.evidence && <blockquote className="rounded-2xl bg-gray-50 px-3 py-2 text-xs italic text-gray-700">“{c.evidence}”</blockquote>}
           {c.public_activity_note && <p className="text-xs text-gray-600">{c.public_activity_note}</p>}
           <div className="mt-auto flex flex-wrap items-center gap-3 text-xs">
@@ -580,6 +612,22 @@ function ContactsPanel({ contacts }: { contacts: CompanyDetail["contacts"] }) {
 }
 
 /* ---------- Evidence ---------- */
+
+function ConfidenceLegend() {
+  return (
+    <Card title="What high, medium and low mean">
+      <div className="grid gap-4 md:grid-cols-3">
+        {(["high", "medium", "low"] as const).map((lvl) => (
+          <div key={lvl} className="rounded-2xl bg-gray-50 p-4">
+            <ConfBadge confidence={lvl} />
+            <WhyList bullets={CONFIDENCE_LEGEND[lvl]} className="mt-2" />
+          </div>
+        ))}
+      </div>
+      <p className="mt-3 text-xs text-gray-500">Click “why?” next to any confidence label to see the reasons for that specific figure.</p>
+    </Card>
+  );
+}
 
 function EvidenceTables({ data }: { data: CompanyDetail }) {
   return (
@@ -607,8 +655,8 @@ function EvidenceTables({ data }: { data: CompanyDetail }) {
                     <td className="py-2 pr-3 font-semibold">{num(e.value_numeric) != null ? fmt(num(e.value_numeric)) : (e.value_band ?? "—")}</td>
                     <td className="py-2 pr-3 text-gray-600">{e.proxy_type?.replace(/_/g, " ")}</td>
                     <td className="whitespace-nowrap py-2 pr-3 text-gray-600">{e.as_of ?? "—"}</td>
-                    <td className="py-2 pr-3">
-                      <ConfBadge confidence={e.confidence} />
+                    <td className="min-w-[9rem] py-2 pr-3">
+                      <ConfWhy confidence={e.confidence} why={e.why} />
                     </td>
                     <td className="max-w-sm py-2 pr-3 text-xs text-gray-600">{e.method_note ?? ""}</td>
                     <td className="max-w-xs py-2 text-xs">
