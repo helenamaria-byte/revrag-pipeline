@@ -1,0 +1,1 @@
+ALTER TABLE app_snapshots ADD COLUMN IF NOT EXISTS max_installs BIGINT

@@ -201,7 +201,14 @@ export function CompanyView() {
                       <div className="text-xs text-gray-500">{a.developer}</div>
                     </td>
                     <td className="py-2 pr-3 text-gray-600">{a.store}</td>
-                    <td className="py-2 pr-3">{a.snapshot?.installs_band ?? "—"}</td>
+                    <td className="py-2 pr-3">
+                      {a.snapshot?.installs_band ?? "—"}
+                      {a.store === "play" && a.snapshot?.max_installs != null && (
+                        <div className="text-xs text-gray-500" title="Precise cumulative Google Play install count (the page shows only the band)">
+                          precise: {Number(a.snapshot.max_installs).toLocaleString("en-IN")}
+                        </div>
+                      )}
+                    </td>
                     <td className="py-2 pr-3">
                       {a.snapshot?.ratings_count != null ? fmt(Number(a.snapshot.ratings_count)) : "—"}
                       {a.snapshot?.score != null && <span className="text-xs text-gray-500"> · ★ {Number(a.snapshot.score).toFixed(1)}</span>}
@@ -226,6 +233,7 @@ export function CompanyView() {
             </table>
           </div>
         )}
+        <DownloadsBlock downloads={data.downloads} />
         {stick != null && (
           <p className="mt-4 text-sm text-gray-700">
             DAU/MAU stickiness: <span className="font-semibold">{pct(stick)}</span> <span className="text-xs text-gray-500">(from sourced DAU and MAU figures)</span>
@@ -363,6 +371,35 @@ export function CompanyView() {
             </table>
           )}
         </Card>
+      </div>
+    </div>
+  );
+}
+
+/** Android-only downloads per month, measured from daily snapshots of Play's precise install count. */
+function DownloadsBlock({ downloads: d }: { downloads: CompanyDetail["downloads"] }) {
+  const perMonth = num(d?.per_month);
+  return (
+    <div className="mt-4 rounded-md border border-gray-200 bg-gray-50 p-3 text-sm">
+      <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">Android downloads per month</div>
+      {perMonth != null ? (
+        <>
+          <div className="mt-1 text-lg font-semibold text-gray-900">{fmt(perMonth)}</div>
+          <div className="text-xs text-gray-600">
+            Measured {fmtDate(d?.from_date)} → {fmtDate(d?.to_date)}
+            {num(d?.days) != null && <> ({num(d?.days)} days)</>}: Play count{" "}
+            {num(d?.from_count) != null ? Number(d?.from_count).toLocaleString("en-IN") : "—"} →{" "}
+            {num(d?.to_count) != null ? Number(d?.to_count).toLocaleString("en-IN") : "—"}, scaled to 30 days.
+          </div>
+        </>
+      ) : (
+        <div className="mt-1 text-xs text-gray-600">
+          Collecting: needs at least 7 days of daily snapshots; the daily cron adds one per day
+          {num(d?.days) ? ` (${num(d?.days)} so far)` : ""}.
+        </div>
+      )}
+      <div className="mt-1 text-xs text-gray-500">
+        Android only (Google Play). Measured from Play&apos;s precise cumulative install count, not an estimate of active users.
       </div>
     </div>
   );

@@ -16,6 +16,12 @@ export type CompanyRow = {
   mau_source_url: string | null;
   mau_as_of: string | null;
   play_installs: string | null;
+  /** Precise cumulative Google Play install count (the page shows a band like "10,000,000+"). */
+  play_installs_exact: number | null;
+  /** Android downloads per 30 days, measured from daily snapshots of the precise Play count. */
+  downloads_per_month: number | null;
+  /** Days of snapshot history the rate is measured over; null/0 = only one snapshot so far. */
+  downloads_days: number | null;
   review_per_day?: number | null;
   ios_ratings: number | null;
   best_rank: number | null;
@@ -34,6 +40,8 @@ export type CompanyRow = {
 export type Snapshot = {
   installs_band: string | null;
   min_installs: number | null;
+  /** Precise cumulative Play install count (Play only). */
+  max_installs: number | null;
   ratings_count: number | null;
   score: number | null;
   chart_rank: number | null;
@@ -103,6 +111,15 @@ export type CompanyDetail = {
     method_note: string | null;
   }[];
   cagr: number | string | null;
+  /** Android-only downloads per month measured from daily Play snapshots. */
+  downloads: {
+    per_month: number | null;
+    days: number | null;
+    from_count: number | null;
+    to_count: number | null;
+    from_date: string | null;
+    to_date: string | null;
+  } | null;
   articles: { id: number; title: string; url: string; publisher: string | null; published_at: string | null; topic: string | null; origin: string | null }[];
   signals: { id: number; type: string; summary: string; url: string; event_date: string | null; detected_at: string | null; origin: string | null }[];
   contacts: {

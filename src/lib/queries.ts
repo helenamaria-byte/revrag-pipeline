@@ -1,6 +1,26 @@
 import { q, one } from "./db";
 import { cagrFromPoints } from "./growth";
 
+/**
+ * Android downloads per month, measured: the change in Google Play's precise cumulative install count
+ * between the oldest and newest daily snapshot in the last 35 days, scaled to 30 days.
+ * Only reported once at least 7 days of history exist (Google updates the count in steps).
+ */
+const DOWNLOADS_SQL = (companyRef: string) => `
+  SELECT d.from_count, d.to_count, d.from_date, d.to_date,
+         round(extract(epoch FROM d.to_date - d.from_date) / 86400.0, 1)::float AS days,
+         CASE WHEN extract(epoch FROM d.to_date - d.from_date) / 86400.0 >= 7
+              THEN round(GREATEST(d.to_count - d.from_count, 0) / (extract(epoch FROM d.to_date - d.from_date) / 86400.0) * 30)::float
+         END AS per_month
+  FROM (
+    SELECT (array_agg(sn.max_installs::float ORDER BY sn.captured_at ASC))[1] AS from_count,
+           (array_agg(sn.max_installs::float ORDER BY sn.captured_at DESC))[1] AS to_count,
+           min(sn.captured_at) AS from_date, max(sn.captured_at) AS to_date
+    FROM apps ap JOIN app_snapshots sn ON sn.app_id=ap.id
+    WHERE ap.company_id=${companyRef} AND ap.store='play' AND ap.verified_match AND sn.origin='live'
+      AND sn.max_installs IS NOT NULL AND sn.captured_at > now() - interval '35 days'
+  ) d WHERE d.from_count IS NOT NULL`;
+
 export async function listCompanies(filter: { segments?: string[]; verdicts?: string[] } = {}) {
   const where: string[] = [];
   const params: unknown[] = [];
@@ -17,7 +37,8 @@ export async function listCompanies(filter: { segments?: string[]; verdicts?: st
        ql.verdict, ql.reason, ql.confidence, ql.stickiness_dau_mau::float AS stickiness,
        be.value_numeric::float AS mau_value, be.value_band AS mau_band, be.metric AS mau_metric, be.proxy_type AS mau_proxy,
        be.source_url AS mau_source_url, be.as_of AS mau_as_of,
-       pa.installs_band AS play_installs, ia.ratings_count::float AS ios_ratings,
+       pa.installs_band AS play_installs, pa.max_installs::float AS play_installs_exact, ia.ratings_count::float AS ios_ratings,
+       dl.per_month AS downloads_per_month, dl.days AS downloads_days,
        (SELECT value_numeric::float FROM scale_estimates e WHERE e.company_id=c.id AND e.metric='review_velocity' ORDER BY e.id DESC LIMIT 1) AS review_per_day,
        rk.rank AS best_rank, rk.chart AS best_rank_chart,
        (SELECT count(*)::int FROM articles a WHERE a.company_id=c.id) AS articles_count,
@@ -28,7 +49,8 @@ export async function listCompanies(filter: { segments?: string[]; verdicts?: st
      FROM companies c
      LEFT JOIN qualifications ql ON ql.company_id=c.id
      LEFT JOIN scale_estimates be ON be.id=ql.best_estimate_id
-     LEFT JOIN LATERAL (SELECT sn.installs_band FROM apps ap JOIN app_snapshots sn ON sn.app_id=ap.id
+     LEFT JOIN LATERAL (${DOWNLOADS_SQL("c.id")}) dl ON true
+     LEFT JOIN LATERAL (SELECT sn.installs_band, sn.max_installs FROM apps ap JOIN app_snapshots sn ON sn.app_id=ap.id
         WHERE ap.company_id=c.id AND ap.store='play' AND sn.origin='live' ORDER BY sn.captured_at DESC LIMIT 1) pa ON true
      LEFT JOIN LATERAL (SELECT sn.ratings_count FROM apps ap JOIN app_snapshots sn ON sn.app_id=ap.id
         WHERE ap.company_id=c.id AND ap.store='ios' AND sn.origin='live' ORDER BY sn.captured_at DESC LIMIT 1) ia ON true
@@ -59,10 +81,10 @@ export async function listCompanies(filter: { segments?: string[]; verdicts?: st
 export async function companyDetail(id: number) {
   const company = await one(`SELECT id, name, segment, aliases, website, description, origin FROM companies WHERE id=$1`, [id]);
   if (!company) return null;
-  const [apps, estimates, qualification, growth, articles, signals, contacts, score, drafts, pipeline, jobs] = await Promise.all([
+  const [apps, estimates, qualification, growth, articles, signals, contacts, score, drafts, pipeline, jobs, downloads] = await Promise.all([
     q(
       `SELECT a.id, a.store, a.store_id, a.title, a.developer, a.url, a.verified_match, a.match_note,
-         (SELECT row_to_json(x) FROM (SELECT installs_band, min_installs::float, ratings_count::float, score::float, chart_rank, chart_name, captured_at, source_url
+         (SELECT row_to_json(x) FROM (SELECT installs_band, min_installs::float, max_installs::float, ratings_count::float, score::float, chart_rank, chart_name, captured_at, source_url
             FROM app_snapshots WHERE app_id=a.id AND origin='live' ORDER BY captured_at DESC LIMIT 1) x) AS snapshot
        FROM apps a WHERE a.company_id=$1 ORDER BY a.store`,
       [id],
@@ -82,9 +104,11 @@ export async function companyDetail(id: number) {
     q(`SELECT id, contact_id, subject, body, insights_used, status, updated_at FROM drafts WHERE company_id=$1 ORDER BY updated_at DESC`, [id]),
     one(`SELECT stage, owner, notes FROM pipeline WHERE company_id=$1`, [id]),
     q(`SELECT DISTINCT ON (step) step, status, error, updated_at FROM jobs WHERE company_id=$1 AND status <> 'cancelled' ORDER BY step, id DESC`, [id]),
+    one(DOWNLOADS_SQL("$1"), [id]),
   ]);
   return {
     company, apps, estimates, qualification, growth, articles, signals, contacts, score, drafts, pipeline, jobs,
+    downloads: downloads ?? null,
     cagr: cagrFromPoints(growth).cagr,
   };
 }

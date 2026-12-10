@@ -1,7 +1,7 @@
 import { q, one } from "./db";
 import { grounded, generate, verifySource, hasGemini, extractJson } from "./gemini";
 import { findPlayApp, findIosApp, playDetails, iosDetails, getCharts, bestRank, CHARTS, chartUrl, playReviewVelocity } from "./stores";
-import { decide, Confidence } from "./qualify";
+import { decide, Confidence, fmt } from "./qualify";
 import { computeScore, WEIGHTS } from "./scoring";
 import { cagrFromPoints } from "./growth";
 import { waybackInstallHistory } from "./wayback";
@@ -148,16 +148,19 @@ async function stepApps(c: Company) {
     const d = f.store === "play" ? await playDetails(f.app.id) : await iosDetails(f.app.id);
     const rk = bestRank(charts, f.store, f.app.id);
     await q(
-      `INSERT INTO app_snapshots(app_id, installs_band, min_installs, ratings_count, reviews_count, score, chart_rank, chart_name, source_url, origin)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'live')`,
-      [appRow!.id, d.installs_band, d.min_installs, d.ratings_count, d.reviews_count, d.score, rk?.rank ?? null, rk?.chart ?? null, d.url],
+      `INSERT INTO app_snapshots(app_id, installs_band, min_installs, max_installs, ratings_count, reviews_count, score, chart_rank, chart_name, source_url, origin)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'live')`,
+      [appRow!.id, d.installs_band, d.min_installs, d.max_installs, d.ratings_count, d.reviews_count, d.score, rk?.rank ?? null, rk?.chart ?? null, d.url],
     );
+    const precise = (d as { max_installs: number | null }).max_installs;
     if (f.store === "play" && d.min_installs != null) {
       await q(
         `INSERT INTO scale_estimates(company_id, metric, value_numeric, value_band, as_of, proxy_type, source_url, source_title, confidence, method_note)
          VALUES ($1,'installs',$2,$3,$4,'install_band',$5,$6,'medium',$7)`,
-        [c.id, d.min_installs, d.installs_band, TODAY(), d.url, `Google Play India: ${f.app.title}`,
-         "Cumulative downloads band shown on Google Play. Not monthly actives; used as a scale proxy."],
+        [c.id, precise ?? d.min_installs, d.installs_band, TODAY(), d.url, `Google Play India: ${f.app.title}`,
+         precise
+           ? `Precise cumulative Play installs: ${Number(precise).toLocaleString("en-IN")} (page label ${d.installs_band}). Total downloads, not monthly actives; used as a scale proxy.`
+           : "Cumulative downloads band shown on Google Play. Not monthly actives; used as a scale proxy."],
       );
     }
     if (f.store === "play") {
@@ -243,8 +246,8 @@ If nothing is found, return {"figures":[]}.`;
 /** Step 3: pass/fail against the bar. Failing companies stop here and land on the rejected list. */
 async function stepQualify(c: Company, icp: Icp) {
   const est = await q(`SELECT id, metric, value_numeric, proxy_type, confidence, as_of FROM scale_estimates WHERE company_id=$1`, [c.id]);
-  const snaps = await q<{ store: string; installs_band: string | null; min_installs: string | null; ratings_count: string | null; chart_rank: number | null }>(
-    `SELECT DISTINCT ON (a.store) a.store, s.installs_band, s.min_installs, s.ratings_count, s.chart_rank
+  const snaps = await q<{ store: string; installs_band: string | null; min_installs: string | null; max_installs: string | null; ratings_count: string | null; chart_rank: number | null }>(
+    `SELECT DISTINCT ON (a.store) a.store, s.installs_band, s.min_installs, s.max_installs, s.ratings_count, s.chart_rank
      FROM apps a JOIN app_snapshots s ON s.app_id=a.id
      WHERE a.company_id=$1 AND a.verified_match AND s.origin='live'
      ORDER BY a.store, s.captured_at DESC`,
@@ -257,8 +260,9 @@ async function stepQualify(c: Company, icp: Icp) {
     icp.mau_bar,
     est.map((e) => ({ ...e, value_numeric: e.value_numeric == null ? null : Number(e.value_numeric) })),
     {
-      play_min_installs: play?.min_installs != null ? Number(play.min_installs) : null,
-      play_band: play?.installs_band ?? null,
+      // use Play's precise install count when available, else the page label's floor
+      play_min_installs: play?.max_installs != null ? Number(play.max_installs) : play?.min_installs != null ? Number(play.min_installs) : null,
+      play_band: play?.max_installs != null ? `${fmt(Number(play.max_installs))} (page label ${play.installs_band})` : play?.installs_band ?? null,
       ios_ratings: ios?.ratings_count != null ? Number(ios.ratings_count) : null,
       best_rank: ranks.length ? Math.min(...ranks) : null,
     },
@@ -436,7 +440,7 @@ async function stepScore(c: Company, icp: Icp) {
     [c.id],
   );
   const play = await one<{ min_installs: string }>(
-    `SELECT s.min_installs FROM apps a JOIN app_snapshots s ON s.app_id=a.id WHERE a.company_id=$1 AND a.store='play' AND s.origin='live' ORDER BY s.captured_at DESC LIMIT 1`,
+    `SELECT COALESCE(s.max_installs, s.min_installs) AS min_installs FROM apps a JOIN app_snapshots s ON s.app_id=a.id WHERE a.company_id=$1 AND a.store='play' AND s.origin='live' ORDER BY s.captured_at DESC LIMIT 1`,
     [c.id],
   );
   const rank = await one<{ r: number | null }>(

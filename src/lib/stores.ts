@@ -81,6 +81,8 @@ export async function playDetails(appId: string) {
   return {
     installs_band: a.installs ?? null,
     min_installs: a.minInstalls ?? null,
+    // precise cumulative count embedded in the Play page (Google rounds it); unofficial field
+    max_installs: a.maxInstalls ?? null,
     ratings_count: a.ratings ?? null,
     reviews_count: a.reviews ?? null,
     score: a.score ?? null,
@@ -93,6 +95,7 @@ export async function iosDetails(id: string) {
   return {
     installs_band: null,
     min_installs: null,
+    max_installs: null,
     ratings_count: a.reviews ?? null,
     reviews_count: null,
     score: a.score ?? null,

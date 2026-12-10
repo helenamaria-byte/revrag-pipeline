@@ -49,12 +49,13 @@ export async function GET(req: Request) {
           const sourceUrl = d.url || app.url;
           if (!sourceUrl) throw new Error("no source URL for app");
           await q(
-            `INSERT INTO app_snapshots(app_id, installs_band, min_installs, ratings_count, reviews_count, score, chart_rank, chart_name, source_url, origin)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'live')`,
+            `INSERT INTO app_snapshots(app_id, installs_band, min_installs, max_installs, ratings_count, reviews_count, score, chart_rank, chart_name, source_url, origin)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'live')`,
             [
               app.id,
               d.installs_band,
               d.min_installs,
+              d.max_installs,
               d.ratings_count,
               d.reviews_count,
               d.score,

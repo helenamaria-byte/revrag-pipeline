@@ -24,9 +24,10 @@ import {
 
 type SortKey = "score" | "scale" | "name" | "rank" | "cagr" | "articles";
 
-/** Effective scale: sourced MAU, else min installs from the band ÷ 10 (cumulative downloads → rough actives). */
+/** Effective scale: sourced MAU, else precise Play installs (or min installs from the band) ÷ 10 (cumulative downloads → rough actives). */
 function scaleOf(c: CompanyRow): number {
   if (c.mau_value != null) return Number(c.mau_value);
+  if (c.play_installs_exact != null) return Number(c.play_installs_exact) / 10;
   const m = c.play_installs?.replace(/[,+\s]/g, "").match(/^(\d+(?:\.\d+)?)([KMB])?/i);
   if (m) {
     const mult = { K: 1e3, M: 1e6, B: 1e9 }[(m[2] ?? "").toUpperCase() as "K" | "M" | "B"] ?? 1;
@@ -44,6 +45,17 @@ const PROXY_LABEL: Record<string, string> = {
   regulatory: "Regulatory filing",
 };
 const proxyLabel = (p: string | null) => (p ? (PROXY_LABEL[p] ?? p.replace(/_/g, " ")) : "");
+
+const DOWNLOADS_TIP =
+  "Android only (Google Play). Measured from daily snapshots of Play's precise cumulative install count, scaled to 30 days. New downloads, not active users. Needs at least 7 days of snapshots.";
+
+/** "1.2M" · "1.2M (over 12 days)" · "collecting… (day 3 of 7)" */
+function downloadsLabel(c: CompanyRow): string {
+  const days = c.downloads_days != null ? Number(c.downloads_days) : 0;
+  if (c.downloads_per_month == null) return `collecting… (day ${Math.min(days + 1, 7)} of 7)`;
+  const v = fmt(Number(c.downloads_per_month));
+  return days > 0 && days < 30 ? `${v} (over ${days} days)` : v;
+}
 
 export default function ShortlistPage() {
   const [rows, setRows] = useState<CompanyRow[] | null>(null);
@@ -226,7 +238,17 @@ export default function ShortlistPage() {
                     </div>
                   </td>
                   <td className="whitespace-nowrap px-3 py-2.5 text-xs text-gray-700">
-                    <div>Play: {c.play_installs ?? "—"}</div>
+                    {c.play_installs_exact != null ? (
+                      <div title={`Precise Google Play count; page label ${c.play_installs ?? "—"}`}>
+                        Play: {fmt(Number(c.play_installs_exact))} installs
+                      </div>
+                    ) : (
+                      <div>Play: {c.play_installs ?? "—"}</div>
+                    )}
+                    <div title={DOWNLOADS_TIP}>
+                      Downloads/mo:{" "}
+                      <span className={c.downloads_per_month == null ? "text-gray-400" : ""}>{downloadsLabel(c)}</span>
+                    </div>
                     <div>iOS: {c.ios_ratings != null ? `${fmt(Number(c.ios_ratings))} ratings` : "—"}</div>
                     <div title="Engagement / DAU proxy: English Play reviews per day, last 30 days. Not a user count.">
                       Reviews/day: {c.review_per_day != null ? Number(c.review_per_day).toLocaleString("en-IN") : "—"}
