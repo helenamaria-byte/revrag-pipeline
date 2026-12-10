@@ -1,0 +1,18 @@
+import { hasDb } from "@/lib/db";
+import { ingestAlerts } from "@/lib/alerts";
+
+export const maxDuration = 60;
+
+export async function POST() {
+  if (!hasDb()) return Response.json({ error: "Database not configured" }, { status: 503 });
+  try {
+    const res = await ingestAlerts();
+    if ("error" in res) {
+      const status = res.error === "Gmail not configured" ? 503 : 502;
+      return Response.json(res, { status });
+    }
+    return Response.json(res);
+  } catch (e) {
+    return Response.json({ error: (e as Error)?.message ?? "Alert sync failed" }, { status: 500 });
+  }
+}

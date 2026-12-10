@@ -26,21 +26,52 @@ export function developerMatches(developer: string, names: string[]): boolean {
   });
 }
 
+function titleHasName(title: string, names: string[]) {
+  const t = ` ${norm(title)} `;
+  return names.some((n) => {
+    const nn = norm(n);
+    if (nn.length < 2) return false;
+    // short names (LIC, SBI) must be whole words; longer ones may be glued (Kotak811)
+    return t.includes(` ${nn} `) || (nn.length >= 5 && t.includes(nn));
+  });
+}
+
+/**
+ * Pick the company's app from store search results (relevance order). Accept when:
+ *  - the developer matches the company AND the app title names it (strong), or
+ *  - the title starts with the company/brand name (brand apps often ship under a different legal entity,
+ *    e.g. Groww → Billionbrains Garage Ventures). Developer-only matches are rejected: they pick up
+ *    sister companies (Edelweiss Alternatives) and look-alikes.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function pickApp(results: any[], names: string[], idKey: string) {
+  for (const a of results) {
+    const dev = developerMatches(a.developer, names);
+    if (dev && titleHasName(a.title, names))
+      return { id: String(a[idKey]), title: a.title, developer: a.developer, url: a.url, note: `Developer "${a.developer}" and app title both match the company` };
+  }
+  for (const a of results.slice(0, 3)) {
+    const t = norm(a.title);
+    if (names.some((n) => norm(n).length >= 4 && t.startsWith(norm(n))))
+      return { id: String(a[idKey]), title: a.title, developer: a.developer, url: a.url, note: `App title matches the brand; published by "${a.developer}" (check the legal entity)` };
+  }
+  return null;
+}
+
 export async function findPlayApp(names: string[]) {
-  for (const term of names.slice(0, 2)) {
+  for (const term of names.slice(0, 3)) {
     const res = await gplay.search({ term, country: "in", lang: "en", num: 8 });
-    const hit = res.find((a) => developerMatches(a.developer, names));
-    if (hit) return { id: hit.appId, title: hit.title, developer: hit.developer, url: hit.url };
+    const hit = pickApp(res, names, "appId");
+    if (hit) return hit;
   }
   return null;
 }
 
 export async function findIosApp(names: string[]) {
-  for (const term of names.slice(0, 2)) {
+  for (const term of names.slice(0, 3)) {
     const res = await store.search({ term, country: "in", num: 8 });
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const hit = res.find((a: any) => developerMatches(a.developer, names));
-    if (hit) return { id: String(hit.id), title: hit.title, developer: hit.developer, url: hit.url };
+    const hit = pickApp(res, names, "id");
+    if (hit) return hit;
   }
   return null;
 }
@@ -72,8 +103,9 @@ export async function iosDetails(id: string) {
 async function fetchChart(storeName: "play" | "ios", chart: "top_free" | "top_grossing"): Promise<ChartEntry[]> {
   if (storeName === "play") {
     const list = await gplay.list({
-      category: gplay.category.FINANCE,
-      collection: chart === "top_free" ? gplay.collection.TOP_FREE : gplay.collection.GROSSING,
+      // enum values; the package typings declare these as types, not values
+      category: "FINANCE" as never,
+      collection: (chart === "top_free" ? "TOP_FREE" : "GROSSING") as never,
       country: "in",
       lang: "en",
       num: 200,

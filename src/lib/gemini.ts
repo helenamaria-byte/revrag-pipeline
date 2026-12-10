@@ -109,6 +109,40 @@ export async function generate(prompt: string): Promise<string> {
 }
 
 /**
+ * Stronger check used for every stored claim:
+ *  - exact grounded URL → keep;
+ *  - same domain as a grounded source → fetch the cited URL; drop it on 404/410, keep it if it loads
+ *    (403/429 from bot-blocking sites counts as "exists"), fall back to the grounded URL on network errors;
+ *  - otherwise → discard (null).
+ */
+export async function verifySource(
+  claimUrl: string | undefined | null,
+  sources: Source[],
+  opts: { requireDomain?: string } = {},
+): Promise<string | null> {
+  if (!claimUrl || !/^https?:\/\//.test(claimUrl)) return null;
+  const grounded = matchSource(claimUrl, sources);
+  if (!grounded) return null;
+  if (opts.requireDomain && !domainOf(claimUrl).endsWith(opts.requireDomain)) return null;
+  if (grounded.url === claimUrl) return claimUrl;
+  try {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 6000);
+    const res = await fetch(claimUrl, {
+      method: "GET",
+      redirect: "follow",
+      signal: ctl.signal,
+      headers: { "user-agent": "Mozilla/5.0 (compatible; PipelineInABox/1.0)" },
+    });
+    clearTimeout(t);
+    if (res.status === 404 || res.status === 410) return null;
+    return claimUrl;
+  } catch {
+    return grounded.url;
+  }
+}
+
+/**
  * Keep a claim only if its cited URL is on a domain Google actually grounded on.
  * Returns the real grounded URL to store (exact match preferred), or null to discard the claim.
  */
