@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState, type FormEvent, type ReactNode } from "react";
+import { VerifiedToggle } from "./VerifiedToggle";
 import { Icon } from "./icons";
 import { startTour } from "./Tour";
 
@@ -195,6 +196,7 @@ export function TopBar() {
             onChange={(e) => onChange(e.target.value)}
           />
         </form>
+        <VerifiedToggle />
       </div>
       {open && (
         <div className="border-y border-gray-200 bg-white px-4 py-4 md:hidden">

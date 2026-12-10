@@ -160,7 +160,7 @@ function CompanyTile({ c }: { c: CompanyRow }) {
           </div>
           <div className="mt-1 text-lg font-semibold text-gray-900">{scaleValue ?? <span className="text-sm font-normal text-gray-400">no public data</span>}</div>
           {c.modeled_mau && (
-            <div className="text-[11px] text-violet-700" title={`Range ${fmt(c.modeled_mau.low)} – ${fmt(c.modeled_mau.high)}, ${c.modeled_conf ?? "low"} confidence`}>
+            <div className="unverified text-[11px] text-violet-700" title={`Range ${fmt(c.modeled_mau.low)} – ${fmt(c.modeled_mau.high)}, ${c.modeled_conf ?? "low"} confidence`}>
               ~{fmt(c.modeled_mau.value)} MAU modeled
             </div>
           )}
@@ -168,14 +168,14 @@ function CompanyTile({ c }: { c: CompanyRow }) {
         <div className="rounded-2xl bg-gray-50 p-3">
           <div className="flex items-center justify-between gap-1 text-[11px] font-medium uppercase tracking-wide text-gray-500">
             DAU
-            {dau != null ? <KindLabel kind="reported" /> : c.modeled_dau ? <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-violet-700">modeled</span> : null}
+            {dau != null ? <KindLabel kind="reported" /> : c.modeled_dau ? <span className="unverified rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-violet-700">modeled</span> : null}
           </div>
           <div className="mt-1 text-lg font-semibold text-gray-900">
-            {dau != null ? fmt(Math.round(dau)) : c.modeled_dau ? `~${fmt(c.modeled_dau.value)}` : <span className="text-sm font-normal text-gray-400">DAU not published</span>}
+            {dau != null ? fmt(Math.round(dau)) : c.modeled_dau ? (<><span className="unverified">~{fmt(c.modeled_dau.value)}</span><span className="verified-alt text-sm font-normal text-gray-400">DAU not published</span></>) : <span className="text-sm font-normal text-gray-400">DAU not published</span>}
           </div>
           {dau != null && <div className="text-[11px] text-gray-500">published · DAU/MAU {pct(c.stickiness)}</div>}
           {dau == null && c.modeled_dau && (
-            <div className="text-[11px] text-gray-500">
+            <div className="unverified text-[11px] text-gray-500">
               range {fmt(c.modeled_dau.low)} – {fmt(c.modeled_dau.high)} · {c.modeled_conf ?? "low"}
             </div>
           )}

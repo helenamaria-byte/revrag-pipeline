@@ -37,43 +37,145 @@ function loadHistory(): Msg[] {
 
 // ---------------------------------------------------------------- minimal, safe markdown (no HTML injection)
 
-function renderInline(text: string, key: string): ReactNode[] {
-  const out: ReactNode[] = [];
-  // [text](url) | **bold** | `code`
-  const re = /\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|`([^`]+)`/g;
-  let last = 0;
-  let m: RegExpExecArray | null;
-  let i = 0;
-  while ((m = re.exec(text))) {
-    if (m.index > last) out.push(text.slice(last, m.index));
-    const k = `${key}-${i++}`;
-    if (m[1] != null) {
-      const label = m[1];
-      const href = m[2];
-      if (href.startsWith("/") && !href.startsWith("//")) {
-        out.push(
-          <Link key={k} href={href} className="font-medium text-brand-700 underline decoration-brand-300 underline-offset-2 hover:text-brand-900">
-            {label}
-          </Link>,
-        );
-      } else if (/^https?:\/\//i.test(href)) {
-        out.push(
-          <a key={k} href={href} target="_blank" rel="noopener noreferrer" className="font-medium text-brand-700 underline decoration-brand-300 underline-offset-2 hover:text-brand-900">
-            {label}
-          </a>,
-        );
-      } else {
-        out.push(label);
-      }
-    } else if (m[3] != null) {
-      out.push(<strong key={k} className="font-semibold text-gray-900">{m[3]}</strong>);
-    } else if (m[4] != null) {
-      out.push(<code key={k} className="rounded bg-gray-100 px-1 py-0.5 text-[12px]">{m[4]}</code>);
-    }
-    last = re.lastIndex;
+/** Inline markdown AST: plain text, **strong**, *em*, `code` and [links](href), nestable (code is always literal). */
+export type InlineNode =
+  | string
+  | { type: "strong" | "em"; children: InlineNode[] }
+  | { type: "code"; text: string }
+  | { type: "link"; href: string; children: InlineNode[] };
+
+const isWordChar = (c: string | undefined) => !!c && /[\p{L}\p{N}]/u.test(c);
+const isSpace = (c: string | undefined) => c == null || /\s/.test(c);
+
+/** If a [label](href) link starts at i, return its parts and the index just past it. */
+function matchLink(s: string, i: number): { label: string; href: string; end: number } | null {
+  if (s[i] !== "[") return null;
+  let depth = 0;
+  let j = i;
+  for (; j < s.length; j++) {
+    if (s[j] === "`") {
+      const close = s.indexOf("`", j + 1);
+      if (close < 0) break;
+      j = close;
+    } else if (s[j] === "[") depth++;
+    else if (s[j] === "]" && --depth === 0) break;
   }
-  if (last < text.length) out.push(text.slice(last));
+  if (j >= s.length || s[j] !== "]" || s[j + 1] !== "(") return null;
+  const m = /^\(\s*<?([^\s()<>]+)>?(?:\s+"[^"]*")?\s*\)/.exec(s.slice(j + 1));
+  if (!m || j === i + 1) return null;
+  return { label: s.slice(i + 1, j), href: m[1], end: j + 1 + m[0].length };
+}
+
+/** Index of the closing emphasis delimiter for an opener at `from`, skipping code spans and links. */
+function findClose(s: string, from: number, delim: string): number {
+  for (let j = from; j < s.length; j++) {
+    const c = s[j];
+    if (c === "`") {
+      const close = s.indexOf("`", j + 1);
+      if (close < 0) return -1;
+      j = close;
+      continue;
+    }
+    if (c === "[") {
+      const link = matchLink(s, j);
+      if (link) {
+        j = link.end - 1;
+        continue;
+      }
+    }
+    if (s.startsWith(delim, j) && j > from && !isSpace(s[j - 1])) {
+      if (delim.length === 1) {
+        // a single * or _ closer must not be part of a ** / __ run, and _ must sit at a word boundary
+        if (s[j + 1] === delim || s[j - 1] === delim) continue;
+        if (delim === "_" && isWordChar(s[j + 1])) continue;
+      }
+      return j;
+    }
+  }
+  return -1;
+}
+
+export function parseInline(s: string, inLink = false): InlineNode[] {
+  const out: InlineNode[] = [];
+  let buf = "";
+  const flush = () => {
+    if (buf) out.push(buf);
+    buf = "";
+  };
+  let i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (c === "`") {
+      const close = s.indexOf("`", i + 1);
+      if (close > i + 1) {
+        flush();
+        out.push({ type: "code", text: s.slice(i + 1, close) });
+        i = close + 1;
+        continue;
+      }
+    } else if (c === "[" && !inLink) {
+      const link = matchLink(s, i);
+      if (link) {
+        flush();
+        out.push({ type: "link", href: link.href, children: parseInline(link.label, true) });
+        i = link.end;
+        continue;
+      }
+    } else if (c === "*" || c === "_") {
+      const double = s[i + 1] === c;
+      const delim = double ? c + c : c;
+      const after = s[i + delim.length];
+      const opens = !isSpace(after) && after !== c && !(c === "_" && isWordChar(s[i - 1]));
+      if (opens) {
+        const close = findClose(s, i + delim.length, delim);
+        if (close > i + delim.length) {
+          flush();
+          out.push({ type: double ? "strong" : "em", children: parseInline(s.slice(i + delim.length, close), inLink) });
+          i = close + delim.length;
+          continue;
+        }
+      }
+      // not emphasis: keep the whole delimiter run literal
+      buf += delim;
+      i += delim.length;
+      continue;
+    }
+    buf += c;
+    i++;
+  }
+  flush();
   return out;
+}
+
+const LINK_CLASS = "font-medium text-brand-700 underline decoration-brand-300 underline-offset-2 hover:text-brand-900";
+
+function renderNodes(nodes: InlineNode[], key: string): ReactNode[] {
+  return nodes.map((n, i) => {
+    const k = `${key}-${i}`;
+    if (typeof n === "string") return <Fragment key={k}>{n}</Fragment>;
+    switch (n.type) {
+      case "strong":
+        return <strong key={k} className="font-semibold text-gray-900">{renderNodes(n.children, k)}</strong>;
+      case "em":
+        return <em key={k}>{renderNodes(n.children, k)}</em>;
+      case "code":
+        return <code key={k} className="rounded bg-gray-100 px-1 py-0.5 text-[12px]">{n.text}</code>;
+      case "link": {
+        const label = renderNodes(n.children, k);
+        if ((n.href.startsWith("/") && !n.href.startsWith("//")) || n.href.startsWith("#")) {
+          return <Link key={k} href={n.href} className={LINK_CLASS}>{label}</Link>;
+        }
+        if (/^https?:\/\//i.test(n.href)) {
+          return <a key={k} href={n.href} target="_blank" rel="noopener noreferrer" className={LINK_CLASS}>{label}</a>;
+        }
+        return <Fragment key={k}>{label}</Fragment>; // unknown scheme (javascript:, mailto:, ...): label only
+      }
+    }
+  });
+}
+
+function renderInline(text: string, key: string): ReactNode[] {
+  return renderNodes(parseInline(text), key);
 }
 
 function Markdown({ text }: { text: string }) {
@@ -258,7 +360,10 @@ export function ChatWidget() {
           <div ref={listRef} className="flex-1 space-y-3 overflow-y-auto px-4 py-4 text-sm leading-relaxed text-gray-800">
             {messages.length === 0 && (
               <div>
-                <p className="mb-3 text-gray-600">Ask about qualification, MAU evidence, scores, contacts or readiness. Try:</p>
+                <div className="mb-3 max-w-[92%] rounded-2xl rounded-bl-md bg-gray-100 px-3 py-2">
+                  <p>Hi! {companyId ? "Ask me about this company, the portfolio," : "Ask me about the companies, the portfolio,"} or how the numbers are worked out.</p>
+                </div>
+                <p className="mb-2 text-[12px] text-gray-500">Try one of these:</p>
                 <div className="flex flex-col gap-2">
                   {starters.map((s) => (
                     <button

@@ -43,7 +43,7 @@ const range = (r: { value: number; low: number; high: number }) =>
 export function ModeledScaleCard({ model }: { model: ModeledScale | null | undefined }) {
   if (!model || (!model.mau && !model.dau)) {
     return (
-      <div data-tour="modeled-card" className="rounded-3xl border border-dashed border-gray-300 bg-white p-5 text-sm text-gray-500">
+      <div data-tour="modeled-card" className="unverified rounded-3xl border border-dashed border-gray-300 bg-white p-5 text-sm text-gray-500">
         <div className="mb-1 font-medium text-gray-700">Modeled MAU / DAU</div>
         Not enough store or reported data to model this company yet. It needs Play installs, review activity, App Store ratings or a registered-user figure.
       </div>
@@ -51,7 +51,7 @@ export function ModeledScaleCard({ model }: { model: ModeledScale | null | undef
   }
   const bothReported = model.reported.mau && model.reported.dau;
   return (
-    <section data-tour="modeled-card" className="rounded-3xl border border-gray-200/70 bg-white p-5 shadow-xs">
+    <section data-tour="modeled-card" className="unverified rounded-3xl border border-gray-200/70 bg-white p-5 shadow-xs">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-gray-900">Modeled MAU / DAU</h2>

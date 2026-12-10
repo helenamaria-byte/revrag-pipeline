@@ -227,7 +227,7 @@ export default function ShortlistPage() {
                       <ConfBadge confidence={c.confidence} />
                     </div>
                     {c.modeled_mau && (
-                      <div className="mt-0.5 text-xs text-violet-700" title={`Modeled from store and engagement signals: ${fmt(c.modeled_mau.low)} – ${fmt(c.modeled_mau.high)} (${c.modeled_conf ?? "low"} confidence). Not a published figure.`}>
+                      <div className="unverified mt-0.5 text-xs text-violet-700" title={`Modeled from store and engagement signals: ${fmt(c.modeled_mau.low)} – ${fmt(c.modeled_mau.high)} (${c.modeled_conf ?? "low"} confidence). Not a published figure.`}>
                         ~{fmt(c.modeled_mau.value)} MAU modeled{c.modeled_dau ? ` · ~${fmt(c.modeled_dau.value)} DAU` : ""}
                       </div>
                     )}

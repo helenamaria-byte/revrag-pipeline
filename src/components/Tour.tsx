@@ -6,7 +6,7 @@ import { btnPrimary, btnSecondary } from "./ui";
 
 /** Window event that (re)starts the tour from step 1. */
 export const TOUR_EVENT = "revrag:tour";
-/** Set once the visitor finishes or skips the tour; auto-start never runs again after that. */
+/** Set once the visitor finishes or skips the tour (kept for reference; the tour never auto-starts). */
 export const TOUR_DONE_KEY = "revrag_tour_done";
 /** Current step, so a full page load mid-tour (e.g. a hard navigation) resumes instead of restarting. */
 const TOUR_STEP_KEY = "revrag_tour_step";
@@ -271,22 +271,19 @@ export function Tour() {
     if (indexRef.current > 0) void go(indexRef.current - 1, -1);
   }, [go]);
 
-  // Restart from the sidebar button; auto-start once for first-time visitors.
+  // Opt-in: starts only from "Take the tour"; resumes a tour already in progress after a page change.
   useEffect(() => {
     const onStart = () => begin();
     window.addEventListener(TOUR_EVENT, onStart);
     let timer: number | undefined;
-    let done = true;
     let resume = -1;
     try {
-      done = !!localStorage.getItem(TOUR_DONE_KEY);
       const saved = sessionStorage.getItem(TOUR_STEP_KEY);
       if (saved != null && /^\d+$/.test(saved)) resume = Math.min(Number(saved), STEPS.length - 1);
     } catch {
-      /* storage unavailable: don't auto-start */
+      /* storage unavailable: nothing to resume */
     }
     if (resume >= 0) timer = window.setTimeout(() => void go(resume, 1), 600);
-    else if (!done) timer = window.setTimeout(begin, 900);
     return () => {
       window.removeEventListener(TOUR_EVENT, onStart);
       if (timer) window.clearTimeout(timer);

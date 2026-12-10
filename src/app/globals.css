@@ -56,3 +56,8 @@ thead th {
 .hero-tile {
   background: radial-gradient(120% 140% at 100% 0%, #2f9461 0%, #166534 45%, #0f3d22 100%);
 }
+
+/* "Verified data only" switch (VerifiedToggle): hide modeled / third-party-estimated figures, show their placeholders. */
+.verified-alt { display: none; }
+html[data-verified-only] .unverified { display: none !important; }
+html[data-verified-only] .verified-alt { display: revert; }

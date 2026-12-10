@@ -301,7 +301,10 @@ function StatTile({
   sourceLabel,
   note,
   modeled,
+  plain,
 }: {
+  /** Internal: render as-is, without the "Verified data only" variants. */
+  plain?: boolean;
   label: string;
   value: ReactNode;
   kind?: "reported" | "estimate" | "measured";
@@ -315,7 +318,11 @@ function StatTile({
   const has = value != null && value !== "" && !!source;
   if (!has && modeled) {
     return (
-      <div className="flex flex-col justify-between gap-3 rounded-3xl border border-dashed border-violet-200 bg-white p-5 shadow-xs">
+      <>
+      <div className="verified-alt">
+        <StatTile label={label} value={null} note="Not published. A modeled figure exists; switch off “Verified data only” to see it." />
+      </div>
+      <div className="unverified flex flex-col justify-between gap-3 rounded-3xl border border-dashed border-violet-200 bg-white p-5 shadow-xs">
         <div className="flex items-center justify-between gap-2">
           <span className="text-sm font-medium text-gray-600">{label}</span>
           <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-violet-700">modeled</span>
@@ -323,6 +330,19 @@ function StatTile({
         <div className="text-3xl font-semibold tracking-tight text-gray-900">{modeled.value}</div>
         <div className="text-xs text-gray-500">{modeled.note}</div>
       </div>
+      </>
+    );
+  }
+  if (!plain && has && kind === "estimate" && !/install|download|review|rank/i.test(label)) {
+    return (
+      <>
+        <div className="verified-alt">
+          <StatTile label={label} value={null} note="Only a third-party estimate exists; hidden by “Verified data only”." />
+        </div>
+        <div className="unverified">
+          <StatTile plain label={label} value={value} kind="estimate" source={source} sourceLabel={sourceLabel} note={note} />
+        </div>
+      </>
     );
   }
   return (

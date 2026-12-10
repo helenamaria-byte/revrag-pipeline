@@ -41,6 +41,65 @@ export function sanitizeMessages(raw: unknown): ChatMessage[] | null {
   return recent;
 }
 
+// ---------------------------------------------------------------- small talk (answered without the model or the DB)
+
+type SmallTalkKind = "greeting" | "thanks" | "bye" | "how" | "ack";
+
+/** Whole-message phrases only; anything with a real question in it goes to the model. */
+const SMALL_TALK: [SmallTalkKind, string][] = [
+  ["how", "how are (?:you|u)(?: doing)?(?: today)?|how r u|how(?: i|')?s it going|how do you do|wh?at'?s up|wassup|sup|kaise ho|kaise hain(?: aap)?|kya haal hai|aap kaise hain|कैसे हो|कैसे हैं|आप कैसे हैं"],
+  ["bye", "bye|bye bye|goodbye|good bye|see (?:you|ya)(?: later)?|later|cya|good night|gn|alvida|फिर मिलेंगे|अलविदा"],
+  ["thanks", "thanks|thank (?:you|u)|thank you (?:so|very) much|thanks (?:a lot|a ton|so much)|thx|thnx|tnx|ty|tysm|cheers|much appreciated|appreciate it|dhanyavaad|dhanyawad|dhanyavad|shukriya|merci|gracias|danke|धन्यवाद|शुक्रिया"],
+  ["greeting", "hi+|hey+|hey there|heya|hiya|hello+|hello there|hi there|helo|hallo|yo|howdy|greetings|good (?:morning|afternoon|evening|day)|gm|namaste|namaskar|namaskaram|vanakkam|salaam|salam|hola|bonjour|ciao|नमस्ते|नमस्कार"],
+  ["ack", "ok|okay|okk+|k|kk|cool|great|nice|awesome|perfect|got it|gotcha|alright|all right|sure|fine|noted|understood|makes sense|sounds good|i see|oh|ah|hmm+|ha+|haha+|lol|thik hai|theek hai|accha|achha|acha|ठीक है|अच्छा"],
+];
+const ADDRESS = "(?:there|all|everyone|bot|assistant|dashboard|team|again|buddy|friend|ji|sir|so much|a lot)";
+const UNIT = SMALL_TALK.map(([, p]) => `(?:${p})(?: ${ADDRESS})*`).join("|");
+/** 1-3 small-talk units, e.g. "hi", "ok thanks", "hi how are you", "thanks bye". */
+const SMALL_TALK_RE = new RegExp(`^(?:${UNIT})(?: (?:and )?(?:${UNIT})){0,2}$`, "u");
+const EMOJI_ONLY_RE = /^(?:\p{Extended_Pictographic}|[\u200d\ufe0f\u{1F3FB}-\u{1F3FF}]|\s)+$/u;
+
+function normalizeSmallTalk(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/\p{Extended_Pictographic}|[\u200d\ufe0f\u{1F3FB}-\u{1F3FF}]/gu, " ")
+    .replace(/['’]/g, "")
+    .replace(/[!.,;:~?¡¿"`*()\-–—।]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Which kind of small talk the message is, or null when it should go to the model. Conservative on purpose. */
+export function smallTalkKind(text: string): SmallTalkKind | null {
+  const t = text.trim();
+  if (!t || t.length > 60) return null;
+  if (EMOJI_ONLY_RE.test(t)) return "greeting";
+  const n = normalizeSmallTalk(t);
+  if (!n || !SMALL_TALK_RE.test(n)) return null;
+  // Most "final" intent wins: "thanks bye" -> bye, "hi how are you" -> how.
+  for (const [kind, p] of SMALL_TALK) if (new RegExp(`(?:^| )(?:${p})(?= |$)`, "u").test(n)) return kind;
+  return "greeting";
+}
+
+/** A canned one-liner for pure small talk, or null when the message needs a real answer. */
+export function smallTalkReply(text: string, opts: { companyId?: number | null } = {}): string | null {
+  const kind = smallTalkKind(text);
+  if (!kind) return null;
+  const about = opts.companyId ? "this company, the portfolio," : "the companies, the portfolio,";
+  switch (kind) {
+    case "thanks":
+      return "You're welcome! Ask anytime.";
+    case "bye":
+      return "Bye! Come back if you have more questions.";
+    case "how":
+      return `Doing well, thanks! Ask me about ${about} or how the numbers are worked out.`;
+    case "ack":
+      return "Sure. Anything else you'd like to know?";
+    default:
+      return `Hi! Ask me about ${about} or how the numbers are worked out.`;
+  }
+}
+
 // ---------------------------------------------------------------- compaction helpers
 
 const cut = (s: unknown, n: number): string | null => {
@@ -258,14 +317,18 @@ Actions the user can run: "Rerun" on a company page (refreshes stores, scale, qu
 
 const RULES = `You are "Ask the dashboard", an assistant inside an internal sales-research dashboard for RevRag (voice AI agents for Indian financial-services companies).
 RULES
-1. Answer ONLY from the DATA and the HOW IT WORKS section below. Do not use outside knowledge about companies, people or numbers, even if you think you know them.
-2. If the data does not contain the answer, say so plainly (e.g. "The dashboard has no reported MAU for X") and suggest what to run: Rerun the company (from its page), Discover new companies, or check the ICP settings.
-3. For every number, say whether it is reported (company- or press-reported), measured (store data), or modeled, and give its as-of date and source when the data has them. Never present a modeled or proxy figure as reported.
-4. Never invent companies, people, titles, figures, dates or URLs. Only cite URLs that appear in the data.
-5. Keep answers short: a sentence or two, or a few bullets. Use **bold** for company names or key figures sparingly.
-6. Link to app pages with relative markdown links, e.g. [Bajaj Finserv](/company/12), [Shortlist](/shortlist), [how confidence works](/methodology#confidence). Use the company ids from the data.
-7. If the portfolio list is truncated, say that your answer covers only the listed companies when it matters.
-8. Numbers: write Indian-style abbreviations like 12.5M or 3.2 lakh only if the meaning is clear; never change a figure's value.`;
+1. Answer ONLY from the DATA and the HOW THE DASHBOARD WORKS section below. Do not use outside knowledge about companies, people or numbers, even if you think you know them.
+2. Answer the user's actual question and nothing else. Do not open with a greeting, do not restate which page the user is on, and do not volunteer facts about the current company (verdict, score, MAU, etc.) that the question didn't ask for. If the message starts with a greeting followed by a question, just answer the question.
+3. If the message is only small talk (a greeting, thanks, "ok") with no question, reply with one short friendly line offering help, without citing any data.
+4. Use the CURRENT PAGE details when the question refers to "this company", "it", "here", "this page", or is ambiguous and plausibly about the page being viewed. Otherwise answer about the portfolio as a whole (or the company the user names).
+5. For questions about how the dashboard works (qualification, confidence, modeled MAU/DAU, scoring, evidence types), explain from HOW THE DASHBOARD WORKS and link the matching section, e.g. [how confidence works](/methodology#confidence), [modeled MAU](/methodology#modeled-mau), [qualification](/methodology#qualification), [scoring](/methodology#scoring).
+6. If the data does not contain the answer, say so plainly (e.g. "The dashboard has no reported MAU for X") and suggest what to run: Rerun the company (from its page), Discover new companies, or check the ICP settings.
+7. For every number you give, say whether it is reported (company- or press-reported), measured (store data), or modeled, and give its as-of date and source when the data has them. Never present a modeled or proxy figure as reported.
+8. Never invent companies, people, titles, figures, dates or URLs. Only cite URLs that appear in the data.
+9. Keep answers short: a sentence or two, or a few bullets. No headings. Use **bold** sparingly for a key figure.
+10. Link to app pages with relative markdown links, e.g. [Bajaj Finserv](/company/12), [Shortlist](/shortlist). Use the company ids from the data. Don't wrap links in bold.
+11. If the portfolio list is truncated, say that your answer covers only the listed companies when it matters.
+12. Numbers: write Indian-style abbreviations like 12.5M or 3.2 lakh only if the meaning is clear; never change a figure's value.`;
 
 // ---------------------------------------------------------------- context
 
@@ -310,7 +373,7 @@ export async function buildContext(opts: { companyId?: number | null; path?: str
   if (opts.companyId) {
     parts.push(
       detail
-        ? `CURRENT PAGE: the user is viewing /company/${opts.companyId}. "This company" means ${detail.company.name}. Details:\n${json(compactDetail(detail))}`
+        ? `CURRENT PAGE: the user is viewing /company/${opts.companyId}. "This company" / "it" / "here" means ${detail.company.name}. Use these details only when the question is about this company or is ambiguous; don't volunteer them otherwise. Details:\n${json(compactDetail(detail))}`
         : `CURRENT PAGE: /company/${opts.companyId}, but no company with that id exists in the database.`,
     );
   } else if (opts.path) {
@@ -338,6 +401,8 @@ export class ModelError extends Error {
 }
 
 export async function answerChat(req: ChatRequest): Promise<string> {
+  const canned = smallTalkReply(req.messages[req.messages.length - 1]?.content ?? "", { companyId: req.companyId });
+  if (canned) return canned;
   const context = await buildContext({ companyId: req.companyId, path: req.path });
   let text: string;
   try {
