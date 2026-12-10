@@ -174,3 +174,20 @@ export function chartUrl(storeName: string, chart: string) {
     return "https://play.google.com/store/apps/category/FINANCE?hl=en_IN&gl=IN";
   return `https://itunes.apple.com/in/rss/${chart === "top_free" ? "topfreeapplications" : "topgrossingapplications"}/limit=200/genre=6015/json`;
 }
+
+/**
+ * Engagement signal (DAU proxy): English-language Google Play reviews per day over the last 30 days,
+ * from the newest 500 reviews. A relative signal of daily use, not a user count.
+ */
+export async function playReviewVelocity(appId: string) {
+  const res = await gplay.reviews({ appId, sort: 2 as never, num: 500, country: "in", lang: "en" });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const list: any[] = Array.isArray(res) ? res : (res as any).data ?? [];
+  const now = Date.now();
+  const dates = list.map((r) => new Date(r.date).getTime()).filter((t) => !Number.isNaN(t));
+  if (!dates.length) return { per_day: 0, sample: 0, window_days: 30 };
+  const within = dates.filter((t) => now - t < 30 * 864e5).length;
+  const spanDays = (now - Math.min(...dates)) / 864e5;
+  const windowDays = Math.min(30, Math.max(spanDays, 0.04));
+  return { per_day: +(within / windowDays).toFixed(1), sample: within, window_days: +windowDays.toFixed(1) };
+}

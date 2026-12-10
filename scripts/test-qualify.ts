@@ -113,12 +113,12 @@ check("weights add up to 100", Object.values(WEIGHTS).reduce((a, b) => a + b, 0)
   const r = S({});
   check("empty input → total 0 and no negative parts", r.total === 0 && Object.values(r.parts).every((v) => v >= 0), r);
 }
-check("scale: MAU = bar, high → 12 (40% of 30)", near(S({ mau: 1e6 }).parts.scale, 12), S({ mau: 1e6 }).parts);
-check("scale: MAU = 10× bar, high → 24", near(S({ mau: 1e7 }).parts.scale, 24), S({ mau: 1e7 }).parts);
-check("scale: MAU = 100× bar, high → 30 (cap)", near(S({ mau: 1e9 }).parts.scale, 30), S({ mau: 1e9 }).parts);
-check("scale: MAU = 100× bar, medium → 25.5", near(S({ mau: 1e8, verdict_confidence: "medium" }).parts.scale, 25.5), S({ mau: 1e8, verdict_confidence: "medium" }).parts);
+check("scale: MAU = bar, high → 10 (40% of 25)", near(S({ mau: 1e6 }).parts.scale, 10), S({ mau: 1e6 }).parts);
+check("scale: MAU = 10× bar, high → 20", near(S({ mau: 1e7 }).parts.scale, 20), S({ mau: 1e7 }).parts);
+check("scale: MAU = 100× bar, high → 25 (cap)", near(S({ mau: 1e9 }).parts.scale, 25), S({ mau: 1e9 }).parts);
+check("scale: MAU = 100× bar, medium → 21.25", near(S({ mau: 1e8, verdict_confidence: "medium" }).parts.scale, 21.3), S({ mau: 1e8, verdict_confidence: "medium" }).parts);
 check("scale: MAU below bar → 0", S({ mau: 5e5 }).parts.scale === 0, S({ mau: 5e5 }).parts);
-check("scale: 100M installs, low conf → 16.8 (installs/10 vs bar)", near(S({ play_min_installs: 1e8, verdict_confidence: "low" }).parts.scale, 16.8), S({ play_min_installs: 1e8, verdict_confidence: "low" }).parts);
+check("scale: 100M installs, low conf → 14 (installs/10 vs bar)", near(S({ play_min_installs: 1e8, verdict_confidence: "low" }).parts.scale, 14), S({ play_min_installs: 1e8, verdict_confidence: "low" }).parts);
 check("scale: 5M installs (needs_review band) → 0", S({ play_min_installs: 5e6 }).parts.scale === 0, S({ play_min_installs: 5e6 }).parts);
 check("growth: CAGR 25% → 10", near(S({ cagr: 0.25 }).parts.growth, 10), S({ cagr: 0.25 }).parts);
 check("growth: CAGR 80% → 20 (cap)", near(S({ cagr: 0.8 }).parts.growth, 20), S({ cagr: 0.8 }).parts);
@@ -140,15 +140,16 @@ check("growth: no CAGR → 0", S({ cagr: null }).parts.growth === 0, S({}).parts
   const weak = [{ type: "other", event_date: daysAgo(10), detected_at: daysAgo(1) }];
   check("signal: one recent 'other' signal → 6", near(S({ signals: weak }).parts.buying_signal, 6), S({ signals: weak }).parts);
 }
-check("rank: #5 → 10", S({ best_rank: 5 }).parts.store_rank === 10, S({ best_rank: 5 }).parts);
-check("rank: #30 → 7", near(S({ best_rank: 30 }).parts.store_rank, 7), S({ best_rank: 30 }).parts);
-check("rank: #80 → 4", near(S({ best_rank: 80 }).parts.store_rank, 4), S({ best_rank: 80 }).parts);
+check("rank: #5 → 5", S({ best_rank: 5 }).parts.store_rank === 5, S({ best_rank: 5 }).parts);
+check("rank: #30 → 3.5", near(S({ best_rank: 30 }).parts.store_rank, 3.5), S({ best_rank: 30 }).parts);
+check("rank: #80 → 2", near(S({ best_rank: 80 }).parts.store_rank, 2), S({ best_rank: 80 }).parts);
 check("rank: #150 → 0", S({ best_rank: 150 }).parts.store_rank === 0, S({ best_rank: 150 }).parts);
 check("contact: one sourced contact → 5", S({ contacts: 1 }).parts.contact === 5, S({ contacts: 1 }).parts);
 {
   const max = S({
     mau: 1e9,
     cagr: 0.6,
+    review_per_day: 500,
     articles: Array.from({ length: 10 }, () => ({ topic: "digital", published_at: daysAgo(5) })),
     signals: [{ type: "funding", event_date: daysAgo(5), detected_at: daysAgo(1) }],
     best_rank: 1,
@@ -171,4 +172,20 @@ console.log("\nObserved behaviour worth a human look (not counted):");
 }
 
 console.log(`\n${failed === 0 ? "PASS" : "FAIL"}: ${passed} passed, ${failed} failed.\n`);
-process.exit(failed === 0 ? 0 : 1);
+
+// Tightened rule (Dec 2026): customers / registered users never qualify a company on their own.
+{
+  const d = decide(1e6, [{ id: 9, metric: "customers", value_numeric: 9.4e7, proxy_type: "company_reported", confidence: "high", as_of: "FY25" }],
+    { play_min_installs: 5e6, play_band: "5,000,000+", ios_ratings: 1000, best_rank: null });
+  console.log(d.verdict === "needs_review" ? "  ok    94M customers + 5M installs → needs_review (customers ≠ app users)" : `  FAIL  customers-only rule (got ${d.verdict})`);
+  if (d.verdict !== "needs_review") process.exitCode = 1;
+}
+{
+  const base: ScoreInput = { bar: 1e6, mau: null, play_min_installs: null, verdict_confidence: null, cagr: null, articles: [], signals: [], best_rank: null, contacts: 0 };
+  const e = (v: number) => computeScore({ ...base, review_per_day: v }).parts.engagement;
+  const ok = e(0) === 0 && Math.abs(e(200) - 10) < 0.1 && e(20) > 5 && e(20) < 6.5 && e(1) > 1 && e(1) < 1.6;
+  console.log(ok ? "  ok    engagement: 0/day → 0, 1/day ≈ 1.3, 20/day ≈ 5.7, 200/day → 10" : `  FAIL  engagement curve ${e(0)} ${e(1)} ${e(20)} ${e(200)}`);
+  if (!ok) process.exitCode = 1;
+}
+
+if (failed > 0) process.exitCode = 1;

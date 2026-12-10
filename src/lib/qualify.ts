@@ -133,9 +133,11 @@ export function decide(
       };
     }
     if (installs >= bar && usersSupport) {
+      // Registered users / customers are not app users (a bank's customers include branch-only ones;
+      // an insurer's "customers" are policies), so they can never qualify a company on their own.
       return {
-        verdict: "pass",
-        reason: `Play Store shows ${s.play_band} installs and ${fmt(Number(usersEst!.value_numeric))} reported ${usersEst!.metric} (≥ 5× the bar), so ≥ ${fmt(bar)} MAU is likely (proxy, not a measured figure).${rankNote}`,
+        verdict: "needs_review",
+        reason: `Play Store shows only ${s.play_band} installs. ${fmt(Number(usersEst!.value_numeric))} reported ${usersEst!.metric} is not the same as monthly app users, so this needs a reported MAU or a human check.${rankNote}`,
         confidence: "low",
         best_estimate_id: usersEst!.id,
         stickiness,

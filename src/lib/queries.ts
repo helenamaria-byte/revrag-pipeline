@@ -18,6 +18,7 @@ export async function listCompanies(filter: { segments?: string[]; verdicts?: st
        be.value_numeric::float AS mau_value, be.value_band AS mau_band, be.metric AS mau_metric, be.proxy_type AS mau_proxy,
        be.source_url AS mau_source_url, be.as_of AS mau_as_of,
        pa.installs_band AS play_installs, ia.ratings_count::float AS ios_ratings,
+       (SELECT value_numeric::float FROM scale_estimates e WHERE e.company_id=c.id AND e.metric='review_velocity' ORDER BY e.id DESC LIMIT 1) AS review_per_day,
        rk.rank AS best_rank, rk.chart AS best_rank_chart,
        (SELECT count(*)::int FROM articles a WHERE a.company_id=c.id) AS articles_count,
        ts.top_signal, ct.contact,

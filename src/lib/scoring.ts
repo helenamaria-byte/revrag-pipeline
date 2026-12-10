@@ -1,10 +1,11 @@
 /** Fit score weights (total 100). Shown in the UI so every score can be explained. */
 export const WEIGHTS = {
-  scale: 30,
+  scale: 25,
   growth: 20,
   digital_intent: 20,
   buying_signal: 15,
-  store_rank: 10,
+  engagement: 10,
+  store_rank: 5,
   contact: 5,
 } as const;
 
@@ -18,6 +19,7 @@ export type ScoreInput = {
   signals: { type: string; event_date: string | null; detected_at: string }[];
   best_rank: number | null;
   contacts: number;
+  review_per_day?: number | null; // Play reviews/day over 30 days (engagement / DAU proxy)
 };
 
 function monthsAgo(d: string | null): number | null {
@@ -65,11 +67,16 @@ export function computeScore(i: ScoreInput) {
 
   const contact = i.contacts > 0 ? WEIGHTS.contact : 0;
 
+  // Engagement: Play reviews per day on a log scale. 1/day ≈ 13%, 20/day ≈ 57%, 200+/day = full.
+  const v = i.review_per_day ?? 0;
+  const engagement = WEIGHTS.engagement * Math.max(0, Math.min(1, Math.log10(1 + v) / Math.log10(201)));
+
   const parts = {
     scale: +scale.toFixed(1),
     growth: +growth.toFixed(1),
     digital_intent: +intent.toFixed(1),
     buying_signal: +Math.max(0, buying).toFixed(1),
+    engagement: +engagement.toFixed(1),
     store_rank: +rank.toFixed(1),
     contact,
   };

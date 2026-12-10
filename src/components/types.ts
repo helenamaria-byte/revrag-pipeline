@@ -16,6 +16,7 @@ export type CompanyRow = {
   mau_source_url: string | null;
   mau_as_of: string | null;
   play_installs: string | null;
+  review_per_day?: number | null;
   ios_ratings: number | null;
   best_rank: number | null;
   best_rank_chart: string | null;

@@ -20,7 +20,7 @@ export async function GET(req: Request) {
   const rows = await listCompanies({ verdicts });
   const header = [
     "Company name", "Company domain", "Industry segment", "MAU estimate", "MAU proxy", "MAU source URL", "Confidence",
-    "Verdict", "Reason", "Store rank", "3-yr CAGR", "Top signal", "Signal URL", "Contact first name", "Contact last name",
+    "Verdict", "Reason", "Play reviews/day (engagement)", "Store rank", "3-yr CAGR", "Top signal", "Signal URL", "Contact first name", "Contact last name",
     "Job title", "Contact source URL", "Fit score", "Score breakdown", "Email subject", "Email body", "Draft status", "Pipeline stage",
   ];
   const lines = [header.join(",")];
@@ -30,7 +30,7 @@ export async function GET(req: Request) {
     lines.push(
       [
         r.name, r.website ? domainOf(r.website) : "", segmentLabel(r.segment), mau, r.mau_proxy, r.mau_source_url, r.confidence,
-        r.verdict ? VERDICT[r.verdict] : "Not run", r.reason, r.best_rank ? `#${r.best_rank} ${r.best_rank_chart}` : "",
+        r.verdict ? VERDICT[r.verdict] : "Not run", r.reason, r.review_per_day, r.best_rank ? `#${r.best_rank} ${r.best_rank_chart}` : "",
         r.cagr != null ? `${(r.cagr * 100).toFixed(1)}%` : "", r.top_signal?.summary, r.top_signal?.url, first || "", rest.join(" "),
         r.contact?.title, r.contact?.source_url, r.score_total, r.score_breakdown, r.draft_subject, r.draft_body, r.draft_status, r.stage,
       ].map(cell).join(","),

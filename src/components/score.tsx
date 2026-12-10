@@ -17,6 +17,11 @@ export const WEIGHT_INFO: Record<string, { label: string; explain: string }> = {
     label: "Buying signal",
     explain: "Strongest recent signal (funding, app launch, CX hiring, leadership hire, rating drop…), weighted by recency: ≤3 months full, ≤6 months 70%, ≤12 months 40%.",
   },
+  engagement: {
+    label: "Engagement (DAU proxy)",
+    explain:
+      "English Google Play reviews per day over the last 30 days, on a log scale: 1/day ≈ 13%, 20/day ≈ 57%, 200+/day = full. Shows how much people use the app day to day; it is not a user count.",
+  },
   store_rank: { label: "Store rank", explain: "Best rank in an India Finance top chart: top 10 = full, top 50 = 70%, top 100 = 40%." },
   contact: { label: "Contact", explain: "At least one sourced contact with a title was found." },
 };

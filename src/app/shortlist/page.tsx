@@ -228,6 +228,9 @@ export default function ShortlistPage() {
                   <td className="whitespace-nowrap px-3 py-2.5 text-xs text-gray-700">
                     <div>Play: {c.play_installs ?? "—"}</div>
                     <div>iOS: {c.ios_ratings != null ? `${fmt(Number(c.ios_ratings))} ratings` : "—"}</div>
+                    <div title="Engagement / DAU proxy: English Play reviews per day, last 30 days. Not a user count.">
+                      Reviews/day: {c.review_per_day != null ? Number(c.review_per_day).toLocaleString("en-IN") : "—"}
+                    </div>
                   </td>
                   <td className="px-3 py-2.5 text-xs">
                     {c.best_rank != null ? (

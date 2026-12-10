@@ -127,7 +127,7 @@ async function main() {
   );
   add("apps: at most one verified app per store per company", dupVerified === 0, `${dupVerified} company/store pairs with several verified apps`);
   const unknownProxy = await count(
-    `SELECT count(*) AS n FROM scale_estimates WHERE proxy_type NOT IN ('company_reported','press_reported','install_band','chart_rank','ratings_volume','analytics_estimate')`,
+    `SELECT count(*) AS n FROM scale_estimates WHERE proxy_type NOT IN ('company_reported','press_reported','install_band','chart_rank','ratings_volume','analytics_estimate','review_velocity')`,
   );
   add("scale_estimates: proxy_type is a known public proxy", unknownProxy === 0, `${unknownProxy} unknown proxy types`);
 

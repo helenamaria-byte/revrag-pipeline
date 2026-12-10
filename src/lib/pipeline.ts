@@ -1,6 +1,6 @@
 import { q, one } from "./db";
 import { grounded, generate, verifySource, hasGemini, extractJson } from "./gemini";
-import { findPlayApp, findIosApp, playDetails, iosDetails, getCharts, bestRank, CHARTS, chartUrl } from "./stores";
+import { findPlayApp, findIosApp, playDetails, iosDetails, getCharts, bestRank, CHARTS, chartUrl, playReviewVelocity } from "./stores";
 import { decide, Confidence } from "./qualify";
 import { computeScore, WEIGHTS } from "./scoring";
 import { cagrFromPoints } from "./growth";
@@ -132,7 +132,7 @@ async function stepApps(c: Company) {
       found.push({ store, app: null, err: String((e as Error).message) });
     }
   }
-  await q(`DELETE FROM scale_estimates WHERE company_id=$1 AND proxy_type IN ('install_band','ratings_volume','chart_rank')`, [c.id]);
+  await q(`DELETE FROM scale_estimates WHERE company_id=$1 AND proxy_type IN ('install_band','ratings_volume','chart_rank','review_velocity')`, [c.id]);
   for (const f of found) {
     if (!f.app) continue;
     // only one verified app per store per company: un-verify a previously matched, different app
@@ -159,6 +159,19 @@ async function stepApps(c: Company) {
         [c.id, d.min_installs, d.installs_band, TODAY(), d.url, `Google Play India: ${f.app.title}`,
          "Cumulative downloads band shown on Google Play. Not monthly actives; used as a scale proxy."],
       );
+    }
+    if (f.store === "play") {
+      try {
+        const v = await playReviewVelocity(f.app.id);
+        await q(
+          `INSERT INTO scale_estimates(company_id, metric, value_numeric, as_of, proxy_type, source_url, source_title, confidence, method_note)
+           VALUES ($1,'review_velocity',$2,$3,'review_velocity',$4,$5,'medium',$6)`,
+          [c.id, v.per_day, TODAY(), d.url, `Google Play India reviews: ${f.app.title}`,
+           `Engagement / DAU proxy: ${v.sample} English reviews in the last ${v.window_days} days = ${v.per_day} per day. Shows relative daily use; not a user count.`],
+        );
+      } catch {
+        // review fetch failed: no engagement signal for this run, never a made-up one
+      }
     }
     if (f.store === "ios" && d.ratings_count != null) {
       await q(
@@ -434,6 +447,7 @@ async function stepScore(c: Company, icp: Icp) {
   const articles = await q<{ topic: string; published_at: string | null }>(`SELECT topic, published_at FROM articles WHERE company_id=$1`, [c.id]);
   const signals = await q<{ type: string; event_date: string | null; detected_at: string }>(`SELECT type, event_date, detected_at::text FROM signals WHERE company_id=$1`, [c.id]);
   const contacts = await one<{ n: number }>(`SELECT count(*)::int AS n FROM contacts WHERE company_id=$1`, [c.id]);
+  const vel = await one<{ v: string }>(`SELECT value_numeric AS v FROM scale_estimates WHERE company_id=$1 AND metric='review_velocity' ORDER BY id DESC LIMIT 1`, [c.id]);
   const g = cagrFromPoints(pts);
   const s = computeScore({
     bar: icp.mau_bar,
@@ -445,6 +459,7 @@ async function stepScore(c: Company, icp: Icp) {
     signals,
     best_rank: rank?.r ?? null,
     contacts: contacts?.n ?? 0,
+    review_per_day: vel ? Number(vel.v) : null,
   });
   await q(
     `INSERT INTO scores(company_id, total, breakdown, computed_at) VALUES ($1,$2,$3,now())
@@ -514,6 +529,8 @@ Return ONLY JSON: {"subject":"...","body":"..."}`,
   );
   await q(`UPDATE pipeline SET stage='ready_to_contact', updated_at=now() WHERE company_id=$1 AND stage IN ('new','qualified','researching')`, [c.id]);
 }
+
+export { stepApps, stepQualify, stepScore };
 
 const STEP_FNS: Record<Step, (c: Company, icp: Icp) => Promise<void | "stop">> = {
   apps: stepApps,
