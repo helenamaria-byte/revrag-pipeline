@@ -1,7 +1,7 @@
 import { connection } from "next/server";
 import { hasDb, q } from "@/lib/db";
 
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 export async function GET() {
   await connection();

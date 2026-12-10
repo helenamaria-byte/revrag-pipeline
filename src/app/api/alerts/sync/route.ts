@@ -1,7 +1,7 @@
 import { hasDb } from "@/lib/db";
 import { ingestAlerts } from "@/lib/alerts";
 
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 export async function POST() {
   if (!hasDb()) return Response.json({ error: "Database not configured" }, { status: 503 });

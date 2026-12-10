@@ -3,7 +3,7 @@ import { hasDb, q } from "@/lib/db";
 import { isCronAuthorized } from "@/lib/auth";
 import { bestRank, getCharts, iosDetails, playDetails } from "@/lib/stores";
 
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 const MAX_APPS = 40;
 const BUDGET_MS = 50_000;

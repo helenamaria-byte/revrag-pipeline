@@ -3,7 +3,7 @@ import { hasDb } from "@/lib/db";
 import { getIcp, saveIcp } from "@/lib/settings";
 import { SEGMENTS, Icp } from "@/lib/constants";
 
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 function err(error: string, status: number) {
   return Response.json({ error }, { status });

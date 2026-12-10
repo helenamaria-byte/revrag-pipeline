@@ -3,7 +3,7 @@ import { hasDb } from "@/lib/db";
 import { isCronAuthorized } from "@/lib/auth";
 import { ingestAlerts } from "@/lib/alerts";
 
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 export async function GET(req: Request) {
   await connection();
