@@ -6,7 +6,7 @@ import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { SEGMENTS, segmentLabel } from "@/lib/constants";
 import { fmt } from "@/lib/qualify";
 import { api, errMsg } from "@/components/api";
-import { ScoreCell } from "@/components/score";
+import { ActivityCell, ScoreButton, SupportingEvidence, VerifyFlag, WhyNowLine } from "@/components/fields";
 import type { CompanyRow } from "@/components/types";
 import {
   Chip,
@@ -22,29 +22,7 @@ import {
   pct,
 } from "@/components/ui";
 
-type SortKey = "score" | "scale" | "name" | "rank" | "cagr" | "articles";
-
-/** Effective scale: sourced MAU, else precise Play installs (or min installs from the band) ÷ 10 (cumulative downloads → rough actives). */
-function scaleOf(c: CompanyRow): number {
-  if (c.mau_value != null) return Number(c.mau_value);
-  if (c.play_installs_exact != null) return Number(c.play_installs_exact) / 10;
-  const m = c.play_installs?.replace(/[,+\s]/g, "").match(/^(\d+(?:\.\d+)?)([KMB])?/i);
-  if (m) {
-    const mult = { K: 1e3, M: 1e6, B: 1e9 }[(m[2] ?? "").toUpperCase() as "K" | "M" | "B"] ?? 1;
-    return (Number(m[1]) * mult) / 10;
-  }
-  return -1;
-}
-
-const PROXY_LABEL: Record<string, string> = {
-  company_reported: "Company reported",
-  analytics: "Analytics firm",
-  press: "Press",
-  install_band: "Install band",
-  ratings: "Ratings",
-  regulatory: "Regulatory filing",
-};
-const proxyLabel = (p: string | null) => (p ? (PROXY_LABEL[p] ?? p.replace(/_/g, " ")) : "");
+type SortKey = "score" | "scale" | "dau" | "why_now" | "name" | "rank" | "cagr" | "articles";
 
 const DOWNLOADS_TIP =
   "Android only (Google Play). Measured from daily snapshots of Play's precise cumulative install count, scaled to 30 days. New downloads, not active users. Needs at least 7 days of snapshots.";
@@ -91,7 +69,11 @@ export default function ShortlistPage() {
         case "score":
           return c.score_total ?? -1;
         case "scale":
-          return scaleOf(c);
+          return c.mau_field?.value ?? -1;
+        case "dau":
+          return c.dau_field?.value ?? -1;
+        case "why_now":
+          return c.score_detail?.parts.why_now ?? -1;
         case "name":
           return c.name.toLowerCase();
         case "rank":
@@ -140,7 +122,7 @@ export default function ShortlistPage() {
               className={sort.key === "scale" ? `${btnSecondary} border-indigo-400 text-indigo-700` : btnSecondary}
               onClick={() => setSort(sort.key === "scale" ? { key: "score", dir: -1 } : { key: "scale", dir: -1 })}
             >
-              {sort.key === "scale" ? "Ranking by scale" : "Rank by scale"}
+              {sort.key === "scale" ? "Ranking by MAU" : "Rank by MAU"}
             </button>
             <button className={btnSecondary} onClick={load}>
               Refresh
@@ -162,10 +144,10 @@ export default function ShortlistPage() {
         </div>
         <div className="flex flex-wrap gap-4 text-sm">
           <label className="flex items-center gap-2">
-            <span className="text-gray-600">Verdict</span>
+            <span className="text-gray-600">Qualification</span>
             <select className="rounded-md border border-gray-300 px-2 py-1 text-sm" value={verdict} onChange={(e) => setVerdict(e.target.value as typeof verdict)}>
               <option value="all">All</option>
-              <option value="pass">Pass</option>
+              <option value="pass">Qualified</option>
               <option value="needs_review">Needs review</option>
             </select>
           </label>
@@ -199,13 +181,14 @@ export default function ShortlistPage() {
             <thead className="border-b border-gray-200 bg-gray-50 text-left text-xs uppercase tracking-wide text-gray-500">
               <tr>
                 {th("Company", "name")}
-                {th("MAU estimate", "scale")}
+                {th("Qualification")}
+                {th("MAU", "scale")}
+                {th("DAU", "dau")}
+                {th("Why now", "why_now")}
                 {th("Play / iOS")}
                 {th("Store rank", "rank")}
-                {th("Verdict")}
                 {th("CAGR", "cagr")}
                 {th("Articles", "articles")}
-                {th("Top signal")}
                 {th("Contact")}
                 {th("Score", "score", "text-right")}
                 {th("Draft")}
@@ -221,26 +204,21 @@ export default function ShortlistPage() {
                     <div className="text-xs text-gray-500">{segmentLabel(c.segment)}</div>
                   </td>
                   <td className="px-3 py-2.5">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-semibold text-gray-900">{c.mau_value != null ? fmt(Number(c.mau_value)) : (c.mau_band ?? "—")}</span>
-                      {c.mau_metric && <span className="text-xs text-gray-500">{c.mau_metric}</span>}
+                    <div className="flex flex-col items-start gap-1">
+                      <VerdictBadge verdict={c.verdict} />
+                      <VerifyFlag show={c.needs_verification} />
                       <ConfBadge confidence={c.confidence} />
                     </div>
-                    {c.modeled_mau && (
-                      <div className="unverified mt-0.5 text-xs text-violet-700" title={`Modeled from store and engagement signals: ${fmt(c.modeled_mau.low)} – ${fmt(c.modeled_mau.high)} (${c.modeled_conf ?? "low"} confidence). Not a published figure.`}>
-                        ~{fmt(c.modeled_mau.value)} MAU modeled{c.modeled_dau ? ` · ~${fmt(c.modeled_dau.value)} DAU` : ""}
-                      </div>
-                    )}
-                    <div className="text-xs text-gray-500">
-                      {proxyLabel(c.mau_proxy)}
-                      {c.mau_as_of && <> · {c.mau_as_of}</>}
-                      {c.mau_source_url && (
-                        <>
-                          {" · "}
-                          <ExtLink href={c.mau_source_url}>source</ExtLink>
-                        </>
-                      )}
-                    </div>
+                  </td>
+                  <td className="max-w-52 px-3 py-2.5">
+                    <ActivityCell f={c.mau_field} />
+                    <SupportingEvidence items={c.supporting} className="mt-1" />
+                  </td>
+                  <td className="max-w-52 px-3 py-2.5">
+                    <ActivityCell f={c.dau_field} />
+                  </td>
+                  <td className="min-w-60 max-w-xs px-3 py-2.5">
+                    <WhyNowLine detail={c.score_detail} compact />
                   </td>
                   <td className="whitespace-nowrap px-3 py-2.5 text-xs text-gray-700">
                     {c.play_installs_exact != null ? (
@@ -269,21 +247,8 @@ export default function ShortlistPage() {
                       <span className="text-gray-400">—</span>
                     )}
                   </td>
-                  <td className="px-3 py-2.5">
-                    <VerdictBadge verdict={c.verdict} />
-                  </td>
                   <td className="whitespace-nowrap px-3 py-2.5 text-gray-700">{c.cagr != null ? pct(Number(c.cagr)) : "—"}</td>
                   <td className="px-3 py-2.5 text-gray-700">{c.articles_count ?? 0}</td>
-                  <td className="max-w-56 px-3 py-2.5 text-xs">
-                    {c.top_signal ? (
-                      <>
-                        <span className="font-medium text-gray-600">{c.top_signal.type.replace(/_/g, " ")}: </span>
-                        <ExtLink href={c.top_signal.url}>{c.top_signal.summary}</ExtLink>
-                      </>
-                    ) : (
-                      <span className="text-gray-400">—</span>
-                    )}
-                  </td>
                   <td className="max-w-48 px-3 py-2.5 text-xs">
                     {c.contact ? (
                       <>
@@ -297,7 +262,7 @@ export default function ShortlistPage() {
                     )}
                   </td>
                   <td className="px-3 py-2.5 text-right">
-                    <ScoreCell total={c.score_total} breakdown={c.score_breakdown} />
+                    <ScoreButton total={c.score_total} detail={c.score_detail} />
                   </td>
                   <td className="px-3 py-2.5">
                     <DraftBadge status={c.draft_status} />

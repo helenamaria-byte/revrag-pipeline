@@ -4,6 +4,7 @@ import { useLoad } from "@/components/useLoad";
 import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { DEFAULT_ICP, SEGMENTS, segmentLabel } from "@/lib/constants";
+import { ActivityCell, ScoreButton, VerifyFlag, WhyNowLine } from "@/components/fields";
 import { fmt } from "@/lib/qualify";
 import { api, errMsg } from "@/components/api";
 import { TickProgress } from "@/components/TickProgress";
@@ -218,9 +219,14 @@ export default function Dashboard() {
         <Kpi hero label="Passed" value={counts?.pass} hint={counts ? `of ${counts.companies.toLocaleString("en-IN")} companies` : undefined} href="/shortlist" />
         <Kpi label="Needs review" value={counts?.needs_review} hint="Borderline or low-confidence evidence" href="/shortlist" />
         <Kpi
-          label="Rejected / No data"
-          value={counts ? counts.fail_below_bar + counts.fail_no_data : undefined}
-          hint={counts ? `${counts.fail_below_bar} below bar · ${counts.fail_no_data} no public data` : undefined}
+          label="Below threshold · Insufficient evidence"
+          value={counts ? counts.fail_below_bar : undefined}
+          valueText={counts ? `${counts.fail_below_bar.toLocaleString("en-IN")} · ${counts.fail_no_data.toLocaleString("en-IN")}` : undefined}
+          hint={
+            counts
+              ? `${counts.fail_below_bar} below the bar (rejected) · ${counts.fail_no_data} insufficient evidence (not a rejection: scale unknown)`
+              : undefined
+          }
           href="/rejected"
         />
         <Kpi label="Drafts awaiting review" value={counts?.drafts_pending} hint="Nothing is sent automatically" href="/shortlist" />
@@ -242,19 +248,36 @@ export default function Dashboard() {
           <ul className="divide-y divide-gray-100">
             {top.map((c, i) => (
               <li key={c.id}>
-                <Link href={`/company/${c.id}`} className="group flex items-center gap-4 rounded-2xl px-2 py-3 transition hover:bg-gray-50">
-                  <span className="w-5 text-sm font-semibold text-gray-400">{i + 1}</span>
+                <div className="group flex flex-wrap items-start gap-4 rounded-2xl px-2 py-3 transition hover:bg-gray-50 lg:flex-nowrap">
+                  <span className="w-5 pt-2 text-sm font-semibold text-gray-400">{i + 1}</span>
                   <ScoreRing value={c.score_total} size={40} stroke={4} />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium text-gray-900 group-hover:text-brand-800">{c.name}</div>
-                    <div className="text-xs text-gray-500">
-                      {segmentLabel(c.segment)}
-                      {c.mau_value != null && <> · {fmt(c.mau_value)} {c.mau_metric ?? "scale"}</>}
+                  <div className="min-w-0 flex-1 basis-40">
+                    <Link href={`/company/${c.id}`} className="block truncate font-medium text-gray-900 hover:text-brand-800 hover:underline">
+                      {c.name}
+                    </Link>
+                    <div className="text-xs text-gray-500">{segmentLabel(c.segment)}</div>
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      <VerdictBadge verdict={c.verdict} />
+                      <VerifyFlag show={c.needs_verification} />
                     </div>
                   </div>
-                  <VerdictBadge verdict={c.verdict} />
-                  <ArrowDot />
-                </Link>
+                  <div className="w-36 shrink-0">
+                    <div className="text-[10px] font-medium uppercase tracking-wide text-gray-400">MAU</div>
+                    <ActivityCell f={c.mau_field} />
+                  </div>
+                  <div className="w-36 shrink-0">
+                    <div className="text-[10px] font-medium uppercase tracking-wide text-gray-400">DAU</div>
+                    <ActivityCell f={c.dau_field} />
+                  </div>
+                  <div className="min-w-0 flex-[2] basis-64">
+                    <div className="text-[10px] font-medium uppercase tracking-wide text-gray-400">Why now</div>
+                    <WhyNowLine detail={c.score_detail} compact />
+                  </div>
+                  <ScoreButton total={c.score_total} detail={c.score_detail} />
+                  <Link href={`/company/${c.id}`} aria-label={`Open ${c.name}`}>
+                    <ArrowDot />
+                  </Link>
+                </div>
               </li>
             ))}
           </ul>
@@ -366,7 +389,7 @@ export default function Dashboard() {
             {!loop.running && loop.log.length > 0 && (
               <p className="text-sm text-gray-600">
                 Results are on the <Link className="text-indigo-600 hover:underline" href="/shortlist">Shortlist</Link> and{" "}
-                <Link className="text-indigo-600 hover:underline" href="/rejected">Rejected</Link> pages.
+                <Link className="text-indigo-600 hover:underline" href="/rejected">Below threshold</Link> pages.
               </p>
             )}
           </div>
@@ -483,7 +506,22 @@ export default function Dashboard() {
   );
 }
 
-function Kpi({ label, value, hint, href, hero = false }: { label: string; value: number | undefined; hint?: string; href: string; hero?: boolean }) {
+function Kpi({
+  label,
+  value,
+  valueText,
+  hint,
+  href,
+  hero = false,
+}: {
+  label: string;
+  value: number | undefined;
+  /** Overrides the formatted value, e.g. two counts "3 · 2". */
+  valueText?: string;
+  hint?: string;
+  href: string;
+  hero?: boolean;
+}) {
   return (
     <Link
       href={href}
@@ -496,7 +534,7 @@ function Kpi({ label, value, hint, href, hero = false }: { label: string; value:
         <ArrowDot dark={hero} />
       </div>
       <div>
-        <div className={`text-4xl font-semibold tracking-tight ${hero ? "text-white" : "text-gray-900"}`}>{value == null ? "—" : value.toLocaleString("en-IN")}</div>
+        <div className={`text-4xl font-semibold tracking-tight ${hero ? "text-white" : "text-gray-900"}`}>{valueText ?? (value == null ? "—" : value.toLocaleString("en-IN"))}</div>
         {hint && <div className={`mt-2 text-xs ${hero ? "text-brand-100" : "text-gray-500"}`}>{hint}</div>}
       </div>
     </Link>

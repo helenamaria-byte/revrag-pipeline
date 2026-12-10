@@ -12,6 +12,7 @@ import { api, errMsg } from "./api";
 import { DraftEditor } from "./DraftEditor";
 import { GrowthSection } from "./GrowthChart";
 import { ScoreBars } from "./score";
+import { ActivitySlot, ScoreButton, SupportingEvidence, VerifyFlag, WhyNowLine } from "./fields";
 import { ConfWhy, ModeledScaleCard, WhyList } from "./ScaleModel";
 import { TickProgress } from "./TickProgress";
 import type { CompanyDetail, Draft, Feedback } from "./types";
@@ -99,7 +100,6 @@ export function CompanyView() {
 
   const { company, qualification: q } = data;
   const contactsById = new Map(data.contacts.map((c) => [c.id, c]));
-  const cagr = num(data.cagr);
   const setDraft = (d: Draft) => setData((cur) => (cur ? { ...cur, drafts: cur.drafts.map((x) => (x.id === d.id ? d : x)) } : cur));
 
   const tabs: { key: TabKey; label: ReactNode }[] = [
@@ -128,6 +128,7 @@ export function CompanyView() {
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <span className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-medium text-gray-600">{segmentLabel(company.segment)}</span>
               <VerdictBadge verdict={q?.verdict} />
+              <VerifyFlag show={data.needs_verification} />
               <ConfBadge confidence={q?.confidence} />
               {company.website && <ExtLink href={company.website} className="text-xs" />}
             </div>
@@ -144,15 +145,37 @@ export function CompanyView() {
               {company.aliases && company.aliases.length > 0 && <span>Aliases: {company.aliases.join(", ")}</span>}
             </div>
             {company.description && <p className="mt-2 max-w-3xl text-sm text-gray-600">{company.description}</p>}
+            {(data.mau_field || data.dau_field) && (
+              <div className="mt-4 max-w-xl">
+                <div className="grid grid-cols-2 gap-3 text-sm">
+                  <ActivitySlot f={data.mau_field} metric="MAU" />
+                  <ActivitySlot f={data.dau_field} metric="DAU" />
+                </div>
+                <SupportingEvidence items={data.supporting} className="mt-2" />
+              </div>
+            )}
           </div>
-          <div className="flex items-center gap-4">
-            <div className="flex flex-col items-center gap-1">
-              <ScoreRing value={data.score?.total} size={84} stroke={8} />
-              <span className="text-xs text-gray-500">Score / 100</span>
+          <div className="flex w-full max-w-sm flex-col gap-3 sm:w-auto">
+            <div className="flex items-center gap-4">
+              <div className="flex flex-col items-center gap-1">
+                <ScoreRing value={data.score?.total} size={84} stroke={8} />
+                <ScoreButton total={data.score?.total} detail={data.score_detail} />
+              </div>
+              <button className={btnPrimary} onClick={rerun} disabled={loop.running}>
+                {loop.running ? "Running…" : "Rerun"}
+              </button>
             </div>
-            <button className={btnPrimary} onClick={rerun} disabled={loop.running}>
-              {loop.running ? "Running…" : "Rerun"}
-            </button>
+            {data.score && (
+              <div className="rounded-2xl bg-gray-50 px-3 py-2">
+                <div className="mb-0.5 text-[11px] font-semibold uppercase tracking-wide text-gray-500">Why now</div>
+                <WhyNowLine detail={data.score_detail} />
+              </div>
+            )}
+            {data.next_action && (
+              <div className="text-xs text-gray-500">
+                Next action: <span className="font-medium text-gray-800">{data.next_action}</span>
+              </div>
+            )}
           </div>
         </div>
         {rerunMsg && <Notice>{rerunMsg}</Notice>}
@@ -211,7 +234,7 @@ export function CompanyView() {
       {tab === "growth" && (
         <div className="space-y-6">
           <Card title="Growth">
-            <GrowthSection growth={data.growth} cagr={cagr} />
+            <GrowthSection growth={data.growth} estimates={data.estimates} />
           </Card>
           <div className="grid gap-6 lg:grid-cols-2">
             <Card title={`Articles (${data.articles.length})`}>
@@ -369,10 +392,11 @@ function OverviewStats({ data }: { data: CompanyDetail }) {
   const playUrl = play ? (play.url ?? play.snapshot?.source_url ?? null) : null;
   const playAny = data.apps.find((a) => a.store === "play") ?? null;
   const perMonth = num(data.downloads?.per_month);
+  const fromArchive = data.downloads?.from_origin === "archive";
   const m = data.modeled;
-  const modeledOf = (r: { value: number; low: number; high: number } | null | undefined, reported: boolean | undefined) =>
+  const modeledOf = (r: { value: number; low: number; high: number } | null | undefined, reported: boolean | undefined, conf: string | null | undefined) =>
     r && !reported
-      ? { value: `~${fmt(r.value)}`, note: `Not published · modeled range ${fmt(r.low)} – ${fmt(r.high)} · ${m?.confidence ?? "low"} confidence (see below)` }
+      ? { value: `~${fmt(r.value)}`, note: `Not published · modeled range ${fmt(r.low)} – ${fmt(r.high)} · ${conf ?? "low"} confidence (see below)` }
       : null;
   const estVal = (e: Estimate | null) => (e ? (num(e.value_numeric) != null ? fmt(num(e.value_numeric)) : e.value_band) : null);
 
@@ -385,7 +409,7 @@ function OverviewStats({ data }: { data: CompanyDetail }) {
         source={mau?.source_url}
         sourceLabel={mau?.source_title}
         note={mau ? `${mau.proxy_type.replace(/_/g, " ")}${mau.as_of ? ` · as of ${mau.as_of}` : ""}` : null}
-        modeled={modeledOf(m?.mau, m?.reported.mau)}
+        modeled={modeledOf(m?.mau, m?.reported.mau, m?.mau_confidence ?? m?.confidence)}
       />
       <StatTile
         label="Daily active users"
@@ -394,7 +418,7 @@ function OverviewStats({ data }: { data: CompanyDetail }) {
         source={dau?.source_url}
         sourceLabel={dau?.source_title}
         note={dau ? `${dau.proxy_type.replace(/_/g, " ")}${dau.as_of ? ` · as of ${dau.as_of}` : ""}` : "DAU not published"}
-        modeled={modeledOf(m?.dau, m?.reported.dau)}
+        modeled={modeledOf(m?.dau, m?.reported.dau, m?.dau_confidence ?? m?.confidence)}
       />
       <StatTile
         label="DAU / MAU stickiness"
@@ -416,12 +440,12 @@ function OverviewStats({ data }: { data: CompanyDetail }) {
         label="Android downloads / month"
         value={perMonth != null ? fmt(perMonth) : null}
         kind="measured"
-        source={perMonth != null ? (playAny?.url ?? playAny?.snapshot?.source_url ?? null) : null}
-        sourceLabel={playAny ? `Google Play: ${playAny.title}` : null}
+        source={perMonth != null ? (fromArchive ? (data.downloads?.from_source ?? null) : (playAny?.url ?? playAny?.snapshot?.source_url ?? null)) : null}
+        sourceLabel={perMonth != null && fromArchive ? `Internet Archive copy of the Play page, ${fmtDate(data.downloads?.from_date)}` : playAny ? `Google Play: ${playAny.title}` : null}
         note={
           perMonth != null
-            ? `Play count change ${fmtDate(data.downloads?.from_date)} → ${fmtDate(data.downloads?.to_date)}, scaled to 30 days`
-            : `Collecting daily snapshots${num(data.downloads?.days) ? ` (${num(data.downloads?.days)} days so far)` : ""}`
+            ? `Play install count change ${fmtDate(data.downloads?.from_date)} → ${fmtDate(data.downloads?.to_date)}${fromArchive ? " (start point from an archived copy of the Play page)" : ""}, scaled to 30 days`
+            : `Needs two Play install counts 7+ days apart; daily snapshots started ${fmtDate(data.downloads?.from_date)}${readyOn(data.downloads?.from_date) ? `, first figure about ${readyOn(data.downloads?.from_date)}` : ""}`
         }
       />
       <StatTile
@@ -752,7 +776,15 @@ function EvidenceTables({ data }: { data: CompanyDetail }) {
   );
 }
 
-/** Android-only downloads per month, measured from daily snapshots of Play's precise install count. */
+/** Date the first downloads figure is due: 7 days after the first daily snapshot (null if unknown or already past). */
+function readyOn(firstSnapshot: string | null | undefined): string | null {
+  if (!firstSnapshot) return null;
+  const t = new Date(firstSnapshot).getTime() + 7 * 864e5;
+  if (!Number.isFinite(t) || t < Date.now()) return null;
+  return fmtDate(new Date(t).toISOString());
+}
+
+/** Android-only downloads per month, measured from Play's precise install count (daily snapshots or an archived start point). */
 function DownloadsBlock({ downloads: d }: { downloads: CompanyDetail["downloads"] }) {
   const perMonth = num(d?.per_month);
   return (
@@ -766,12 +798,26 @@ function DownloadsBlock({ downloads: d }: { downloads: CompanyDetail["downloads"
             {num(d?.days) != null && <> ({num(d?.days)} days)</>}: Play count{" "}
             {num(d?.from_count) != null ? Number(d?.from_count).toLocaleString("en-IN") : "—"} →{" "}
             {num(d?.to_count) != null ? Number(d?.to_count).toLocaleString("en-IN") : "—"}, scaled to 30 days.
+            {d?.from_origin === "archive" && (
+              <>
+                {" "}Start point: Google Play&apos;s count on an{" "}
+                {d.from_source ? (
+                  <a href={d.from_source} target="_blank" rel="noopener noreferrer" className="text-brand-700 underline">
+                    Internet Archive copy of the Play page
+                  </a>
+                ) : (
+                  "Internet Archive copy of the Play page"
+                )}
+                ; it switches to our own daily snapshots once they cover 7 days.
+              </>
+            )}
           </div>
         </>
       ) : (
         <div className="mt-1 text-xs text-gray-600">
-          Collecting: needs at least 7 days of daily snapshots; the daily cron adds one per day
-          {num(d?.days) ? ` (${num(d?.days)} so far)` : ""}.
+          Collecting: needs two Play install counts at least 7 days apart. A daily job records the count
+          {d?.from_date ? ` (first on ${fmtDate(d.from_date)}${readyOn(d.from_date) ? `, so the first figure is due about ${readyOn(d.from_date)}` : ""})` : ""}. An
+          archived copy of the Play page is used as an earlier start point when the Internet Archive serves one.
         </div>
       )}
       <div className="mt-1 text-xs text-gray-500">

@@ -2,6 +2,7 @@ import { connection } from "next/server";
 import { hasDb, q } from "@/lib/db";
 import { isCronAuthorized } from "@/lib/auth";
 import { bestRank, getCharts, iosDetails, playDetails } from "@/lib/stores";
+import { backfillArchiveInstalls } from "@/lib/archive-backfill";
 
 export const maxDuration = 300;
 
@@ -72,8 +73,11 @@ export async function GET(req: Request) {
     }
 
     await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+    // Archived Play pages as a start point for apps with < 7 days of our own snapshots.
+    const archive = await backfillArchiveInstalls({ budgetMs: Math.max(0, 240_000 - (Date.now() - started)) }).catch((e) => ({ error: String(e) }));
     return Response.json({
       ok: true,
+      archive,
       candidates: pendingTotal,
       snapshotted,
       failed: errors.length,

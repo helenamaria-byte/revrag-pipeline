@@ -5,7 +5,7 @@ import { recomputeReadiness } from "./readiness";
 import { getSender } from "./settings";
 import { decide, Confidence, fmt, yearOf } from "./qualify";
 import { computeScore, WEIGHTS, classifySignal, eventKeys } from "./scoring";
-import { cagrFromPoints, pointsFromEstimates, mergePoints } from "./growth";
+import { cagrFromPoints, pointsFromEstimates, mergePoints, metricOf, projectionsFor } from "./growth";
 import { waybackInstallHistory } from "./wayback";
 import { DEFAULT_ICP, Icp, Step, segmentLabel } from "./constants";
 import { REVRAG } from "@/config/revrag";
@@ -421,7 +421,7 @@ async function stepQualify(c: Company, icp: Icp) {
   }
 }
 
-/** Step 4: 3-year growth from sourced figures + archived Play Store pages, then a labelled CAGR projection. */
+/** Step 4: yearly history (last 3 years + this year) from sourced figures + archived Play Store pages, then a labelled CAGR projection. */
 async function stepGrowth(c: Company) {
   const play = await one<{ store_id: string }>(`SELECT store_id FROM apps WHERE company_id=$1 AND store='play' AND verified_match LIMIT 1`, [c.id]);
   const years = [THIS_YEAR - 3, THIS_YEAR - 2, THIS_YEAR - 1];
@@ -457,7 +457,8 @@ If nothing is found return {"points":[]}.`,
       await q(
         `INSERT INTO growth_points(company_id, year, metric, value_numeric, source_url, confidence, is_projection, method_note)
          VALUES ($1,$2,$3,$4,$5,'medium',false,$6)`,
-        [c.id, p.year, p.metric, Number(p.value), url, p.quote ? `Source says: "${String(p.quote).slice(0, 200)}"` : null],
+        // a figure the source calls "monthly transacting users" is MTU, never stored as MAU
+        [c.id, p.year, metricOf({ metric: p.metric, method_note: p.quote }), Number(p.value), url, p.quote ? `Source says: "${String(p.quote).slice(0, 200)}"` : null],
       );
     }
   }
@@ -482,20 +483,15 @@ If nothing is found return {"points":[]}.`,
     );
   }
 
-  // CAGR from two sourced points of the same metric and scope (incl. a current-year reported figure); projections are secondary.
+  // CAGR from two sourced points of the same metric and scope (incl. a current-year reported figure); projections are secondary,
+  // start from the latest sourced point of that series and are labelled with the real span (see projectionsFor).
   const g2 = await growthCagr(c.id);
-  if (g2.cagr != null && g2.last && g2.scope === "company") {
-    for (const y of [THIS_YEAR + 1, THIS_YEAR + 2]) {
-      const n = y - g2.last.year;
-      if (n <= 0) continue;
-      const v = Number(g2.last.value_numeric) * Math.pow(1 + g2.cagr, n);
-      await q(
-        `INSERT INTO growth_points(company_id, year, metric, value_numeric, source_url, confidence, is_projection, method_note)
-         VALUES ($1,$2,$3,$4,NULL,'low',true,$5)`,
-        [c.id, y, g2.metric, Math.round(v),
-         `Projection (CAGR model, secondary): ${g2.metric} CAGR ${g2.from_year}→${g2.to_year} of ${(g2.cagr * 100).toFixed(1)}%/yr applied to the ${g2.last.year} sourced value, ^${n}. Not a sourced figure.`],
-      );
-    }
+  for (const pr of projectionsFor(g2, THIS_YEAR)) {
+    await q(
+      `INSERT INTO growth_points(company_id, year, metric, value_numeric, source_url, confidence, is_projection, method_note)
+       VALUES ($1,$2,$3,$4,NULL,'low',true,$5)`,
+      [c.id, pr.year, pr.metric, pr.value, pr.method_note],
+    );
   }
 }
 

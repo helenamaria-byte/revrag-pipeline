@@ -1,83 +1,149 @@
 "use client";
 
 import { fmt } from "@/lib/qualify";
+import { buildGrowthSeries, pointsFromEstimates, type GPoint, type GrowthSeries, type Projection } from "@/lib/growth";
 import type { CompanyDetail } from "./types";
 import { num } from "./types";
-import { ConfBadge, ExtLink, pct } from "./ui";
+import { Badge, ConfBadge, ExtLink, pct } from "./ui";
 
 type Pt = { year: number; v: number; proj: boolean };
 
-export function GrowthSection({ growth, cagr }: { growth: CompanyDetail["growth"]; cagr: number | null }) {
-  const pts: Pt[] = growth
-    .map((g) => ({ year: Number(g.year), v: num(g.value_numeric) as number, proj: !!g.is_projection }))
-    .filter((p) => p.v != null && Number.isFinite(p.year))
-    .sort((a, b) => a.year - b.year);
-  const sourced = pts.filter((p) => !p.proj);
-  const proj = pts.filter((p) => p.proj);
-  const metric = growth.find((g) => !g.is_projection)?.metric ?? growth[0]?.metric ?? "";
+const METRIC_LABEL: Record<string, string> = {
+  MAU: "Monthly active users (MAU)",
+  MTU: "Monthly transacting users (MTU)",
+  users: "Registered users",
+  customers: "Customers",
+  installs_band: "Google Play installs (cumulative band)",
+};
+const scopeLabel = (scope: string) => (scope === "company" ? "company-wide" : `${scope} only (one product)`);
+
+/**
+ * Growth tab: one block per series (one metric, one scope; never combined). Each series shows its growth over the
+ * actual span of its sourced points, every point's date and source, and (for the series the score uses) projections
+ * that start from its latest sourced point.
+ */
+export function GrowthSection({ growth, estimates }: { growth: CompanyDetail["growth"]; estimates: CompanyDetail["estimates"] }) {
+  const series = buildGrowthSeries(
+    growth.map((g) => ({ ...g, year: Number(g.year), origin: "growth" as const })),
+    pointsFromEstimates(estimates),
+  );
+
+  if (!series.length) {
+    return (
+      <div className="rounded-md border border-dashed border-gray-300 bg-gray-50 px-4 py-6 text-center text-sm text-gray-600">
+        No sourced growth data yet.
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-4 text-sm">
-        <span className="text-gray-600">
-          3-yr CAGR (sourced points only): <span className="font-semibold text-gray-900">{cagr != null ? pct(cagr, 1) : "—"}</span>
-        </span>
-        <span className="flex items-center gap-1.5 text-xs text-gray-500">
+    <div className="space-y-8">
+      <div className="flex flex-wrap items-center gap-4 text-xs text-gray-500">
+        <span>Each series is one metric and one scope; series are never combined. Growth rates cover only the span between the earliest and latest sourced point.</span>
+        <span className="flex items-center gap-1.5">
           <svg width="22" height="6">
             <line x1="0" y1="3" x2="22" y2="3" stroke="#4f46e5" strokeWidth="2" />
           </svg>
           Sourced
         </span>
-        <span className="flex items-center gap-1.5 text-xs text-gray-500">
+        <span className="flex items-center gap-1.5">
           <svg width="22" height="6">
             <line x1="0" y1="3" x2="22" y2="3" stroke="#a5b4fc" strokeWidth="2" strokeDasharray="4 3" />
           </svg>
-          Projection (CAGR model)
+          Projection
         </span>
       </div>
-
-      {sourced.length < 2 ? (
-        <div className="rounded-md border border-dashed border-gray-300 bg-gray-50 px-4 py-6 text-center text-sm text-gray-600">
-          Insufficient data for growth — fewer than two sourced numeric data points were found.
-        </div>
-      ) : (
-        <Chart pts={pts} sourced={sourced} proj={proj} metric={metric} />
-      )}
-
-      {growth.length > 0 && (
-        <table className="w-full text-sm">
-          <thead className="text-left text-xs uppercase tracking-wide text-gray-500">
-            <tr>
-              <th className="py-1.5 pr-3 font-medium">Year</th>
-              <th className="py-1.5 pr-3 font-medium">Value</th>
-              <th className="py-1.5 pr-3 font-medium">Type</th>
-              <th className="py-1.5 pr-3 font-medium">Confidence</th>
-              <th className="py-1.5 font-medium">Source / method</th>
-            </tr>
-          </thead>
-          <tbody>
-            {[...growth]
-              .sort((a, b) => Number(a.year) - Number(b.year))
-              .map((g, i) => (
-                <tr key={`${g.year}-${i}`} className="border-t border-gray-100 align-top">
-                  <td className="py-1.5 pr-3">{g.year}</td>
-                  <td className="py-1.5 pr-3 font-medium">
-                    {num(g.value_numeric) != null ? fmt(num(g.value_numeric)) : (g.value_band ?? "—")} <span className="text-xs font-normal text-gray-500">{g.metric}</span>
-                  </td>
-                  <td className="py-1.5 pr-3 text-xs">{g.is_projection ? <span className="italic text-indigo-500">Projection (CAGR model)</span> : "Sourced"}</td>
-                  <td className="py-1.5 pr-3">
-                    <ConfBadge confidence={g.confidence} />
-                  </td>
-                  <td className="py-1.5 text-xs">
-                    {g.source_url && <ExtLink href={g.source_url} />}
-                    {g.method_note && <div className="text-gray-500">{g.method_note}</div>}
-                  </td>
-                </tr>
-              ))}
-          </tbody>
-        </table>
-      )}
+      {series.map((s) => (
+        <SeriesBlock key={s.key} s={s} />
+      ))}
     </div>
+  );
+}
+
+function rateText(s: GrowthSeries): string {
+  if (s.cagr == null || !s.span_label) {
+    const years = [...new Set(s.points.map((p) => p.year))];
+    return years.length === 1 ? `One sourced point (${years[0]}): no growth rate` : "Points less than a year apart: no growth rate";
+  }
+  const one = s.to_year! - s.from_year! === 1;
+  return `${s.span_label}: ${s.cagr >= 0 ? "+" : ""}${pct(s.cagr, 1)}${one ? "" : " a year"}`;
+}
+
+function SeriesBlock({ s }: { s: GrowthSeries }) {
+  const pts: Pt[] = s.points
+    .map((p) => ({ year: p.year, v: num(p.value_numeric) as number, proj: false }))
+    .filter((p) => p.v != null && Number.isFinite(p.v));
+  const proj: Pt[] = s.projections.map((p) => ({ year: p.year, v: p.value, proj: true }));
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="text-sm font-semibold text-gray-900">
+          {METRIC_LABEL[s.metric] ?? s.metric} · <span className="font-normal text-gray-600">{scopeLabel(s.scope)}</span>
+        </h3>
+        {s.primary && s.cagr != null && <Badge tone="indigo" title="The score's growth part uses this series">used in score</Badge>}
+      </div>
+      <div className="text-sm text-gray-600">
+        <span className="font-semibold text-gray-900">{rateText(s)}</span>
+        {s.cagr != null && <span className="text-xs text-gray-500"> (sourced points only)</span>}
+      </div>
+      {pts.length >= 2 && <Chart pts={[...pts, ...proj]} sourced={pts} proj={proj} metric={s.metric} />}
+      <table className="w-full text-sm">
+        <thead className="text-left text-xs uppercase tracking-wide text-gray-500">
+          <tr>
+            <th className="py-1.5 pr-3 font-medium">Year</th>
+            <th className="py-1.5 pr-3 font-medium">As of</th>
+            <th className="py-1.5 pr-3 font-medium">Value</th>
+            <th className="py-1.5 pr-3 font-medium">Type</th>
+            <th className="py-1.5 pr-3 font-medium">Confidence</th>
+            <th className="py-1.5 font-medium">Source / method</th>
+          </tr>
+        </thead>
+        <tbody>
+          {s.points.map((p, i) => (
+            <PointRow key={`${p.year}-${i}`} p={p} />
+          ))}
+          {s.projections.map((p) => (
+            <ProjectionRow key={`proj-${p.year}`} p={p} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function PointRow({ p }: { p: GPoint }) {
+  const v = num(p.value_numeric);
+  return (
+    <tr className="border-t border-gray-100 align-top">
+      <td className="py-1.5 pr-3">{p.year}</td>
+      <td className="py-1.5 pr-3 text-xs text-gray-600">{p.as_of ?? `${p.year} (year only)`}</td>
+      <td className="py-1.5 pr-3 font-medium">{v != null ? fmt(v) : (p.value_band ?? "—")}</td>
+      <td className="py-1.5 pr-3 text-xs">{p.origin === "estimate" ? "Reported figure (also on Overview / Evidence)" : "Sourced (growth history)"}</td>
+      <td className="py-1.5 pr-3">
+        <ConfBadge confidence={p.confidence} />
+      </td>
+      <td className="py-1.5 text-xs">
+        {p.source_url ? <ExtLink href={p.source_url}>{p.source_title ?? undefined}</ExtLink> : <span className="text-gray-400">no link</span>}
+        {p.method_note && <div className="text-gray-500">{p.method_note}</div>}
+      </td>
+    </tr>
+  );
+}
+
+function ProjectionRow({ p }: { p: Projection }) {
+  return (
+    <tr className="border-t border-gray-100 align-top">
+      <td className="py-1.5 pr-3">{p.year}</td>
+      <td className="py-1.5 pr-3 text-xs text-gray-400">—</td>
+      <td className="py-1.5 pr-3 font-medium text-indigo-500">{fmt(p.value)}</td>
+      <td className="py-1.5 pr-3 text-xs">
+        <span className="italic text-indigo-500">Projection from {p.base_year}</span>
+      </td>
+      <td className="py-1.5 pr-3">
+        <ConfBadge confidence="low" />
+      </td>
+      <td className="py-1.5 text-xs text-gray-500">{p.method_note}</td>
+    </tr>
   );
 }
 

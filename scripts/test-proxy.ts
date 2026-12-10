@@ -41,7 +41,7 @@ const anchor = (mau: number, segment = "bank", p: Partial<ProxyInput> = {}) =>
     reported_dau: mau * 0.1, reported_dau_conf: "medium", reported_dau_year: 2025,
     play_installs: mau / 0.2, review_per_day: mau / 20_000, ios_ratings: mau / 100, ...p,
   });
-const show = (m: ModeledScale) => ({ mau: m.mau, dau: m.dau, conf: m.confidence, methods: m.methods.map((x) => [x.method, x.basis, x.anchors]), why: m.why });
+const show = (m: ModeledScale) => ({ mau: m.mau, dau: m.dau, conf: m.confidence, mauConf: m.mau_confidence, dauConf: m.dau_confidence, methods: m.methods.map((x) => [x.method, x.basis, x.anchors]), why: m.why });
 
 // ---------- calibration ----------
 const anchors = [anchor(4e6), anchor(8e6), anchor(2e7), anchor(1e7, "payments"), anchor(3e6, "insurance")];
@@ -88,8 +88,9 @@ check("absurd installs ratio (MAU 10× installs) excluded",
   check("500K modeled MAU vs 1M bar → below", m.above_bar === false, m.above_bar);
 
   const r = modelScale(row({ segment: "insurance", play_installs: 1e7, best_rank: 40 }), empty);
-  check("top-100 chart rank nudges low → medium (size unchanged)", r.confidence === "medium" && near(r.mau!.value, m.mau!.value), show(r));
-  check("rank nudge explained in why[]", r.why.some((w) => /#40/.test(w)), r.why);
+  check("top-100 chart rank never raises modeled confidence (stays low, size unchanged)", r.confidence === "low" && r.mau_confidence === "low" && near(r.mau!.value, m.mau!.value), show(r));
+  check("rank mentioned as context only in why[]", r.why.some((w) => /#40/.test(w) && /context only/.test(w) && /never raises/.test(w)), r.why);
+  check("no why[] bullet says rank raised confidence", !r.why.some((w) => /Raised to medium/.test(w)), r.why);
 
   const two = modelScale(row({ segment: "payments", play_installs: 1e7, registered_users: 1e7 }), empty);
   check("2 default methods within 3× → medium", two.methods.length === 2 && two.confidence === "medium", show(two));
@@ -112,13 +113,17 @@ check("absurd installs ratio (MAU 10× installs) excluded",
   check("both reported: methods still returned as cross-check", m.methods.length === 3, show(m));
   check("both reported: own figures excluded from calibration (leave-one-out → 2 bank anchors → all_segments)",
     m.methods.every((x) => x.basis === "all_segments" && x.anchors === 4), show(m));
-  check("both reported: confidence = lower source confidence (medium)", m.confidence === "medium", m.confidence);
+  check("both reported: MAU / DAU confidence each from its own source (high / medium); confidence = MAU's", m.mau_confidence === "high" && m.dau_confidence === "medium" && m.confidence === "high", show(m));
 }
 // ---------- only MAU reported ----------
 {
   const m = modelScale(row({ reported_mau: 5e6, reported_mau_conf: "high", reported_mau_year: 2026 }), cal);
   check("only MAU: MAU as-is, DAU = MAU × stickiness", m.mau!.value === 5e6 && near(m.dau!.value, 5e5) && m.reported.mau && !m.reported.dau, show(m));
-  check("only MAU: confidence capped at medium", m.confidence === "medium", m.confidence);
+  check("only MAU: MAU confidence = its source (high)", m.confidence === "high" && m.mau_confidence === "high", show(m));
+  check("only MAU, calibrated stickiness: DAU confidence capped at medium", m.dau_confidence === "medium", show(m));
+  const d = modelScale(row({ segment: "insurance", reported_mau: 5e6, reported_mau_conf: "high", reported_mau_year: 2026 }), buildCalibration([], { year: YEAR }));
+  check("only MAU, default stickiness: MAU high, DAU low (Navi-like)", d.mau_confidence === "high" && d.dau_confidence === "low", show(d));
+  check("only MAU: why[] states MAU and DAU confidence separately", d.why.some((w) => /MAU confidence high/.test(w) && /DAU confidence low/.test(w) && /uncalibrated default/.test(w)), d.why);
 }
 // ---------- only DAU reported ----------
 {
@@ -127,12 +132,40 @@ check("absurd installs ratio (MAU 10× installs) excluded",
   check("only DAU: MAU ≥ DAU across range", m.mau!.low >= 1e6, m.mau);
   check("only DAU: flags", !m.reported.mau && m.reported.dau, m.reported);
   const d = modelScale(row({ segment: "insurance", reported_dau: 1e6, reported_dau_conf: "high" }), buildCalibration([], { year: YEAR }));
-  check("only DAU with default stickiness → low", d.confidence === "low" && near(d.mau!.value, 1e6 / 0.05), show(d));
+  check("only DAU with default stickiness → MAU low, DAU keeps its source (high)", d.confidence === "low" && d.dau_confidence === "high" && near(d.mau!.value, 1e6 / 0.05), show(d));
+}
+// ---------- audit rules: rank never raises; >3× disagreement → low; default stickiness → DAU low (Paytm) ----------
+{
+  // Paytm-like: 4 calibrated methods spread ~3.4× apart, #1 chart rank, payments default stickiness
+  const cal7 = buildCalibration([anchor(4e6), anchor(8e6), anchor(2e7), anchor(1e7, "payments"), anchor(3e6, "insurance"), anchor(5e6, "amc"), anchor(6e6, "neobank")].map((a) => ({ ...a, reported_dau: null })), { year: YEAR });
+  // installs → 160M, reviews → 40M, iOS → 160M: 4× apart
+  const paytm = modelScale(row({ segment: "payments", play_installs: 8e8, review_per_day: 2000, ios_ratings: 1.6e6, best_rank: 1 }), cal7);
+  const pts = paytm.methods.map((x) => x.mau.value);
+  const spread = Math.max(...pts) / Math.min(...pts);
+  check("paytm-like: methods spread > 3×", spread > 3, { spread, methods: show(paytm).methods });
+  check("paytm-like: MAU confidence low despite #1 rank", paytm.mau_confidence === "low" && paytm.confidence === "low", show(paytm));
+  check("paytm-like: stickiness is the payments default (35%)", paytm.stickiness.basis === "default" && near(paytm.stickiness.value, defaultStickiness("payments")), paytm.stickiness);
+  check("paytm-like: DAU confidence low", paytm.dau_confidence === "low", show(paytm));
+  check("paytm-like: why[] says >3× disagreement → low", paytm.why.some((w) => /MAU confidence low: signals spread .*× apart/.test(w)), paytm.why);
+  check("paytm-like: why[] gives DAU confidence separately", paytm.why.some((w) => /DAU confidence low: derived with an uncalibrated default stickiness/.test(w)), paytm.why);
+  check("paytm-like: rank kept as context", paytm.why.some((w) => /#1 in an India Finance chart: context only/.test(w)), paytm.why);
+
+  // >3× apart → low even when every ratio is calibrated on ≥5 anchors and there are 4 signals
+  const far = modelScale(row({ play_installs: 5e7, review_per_day: 5000, ios_ratings: 1e5, registered_users: 1e8 }), cal);
+  const fp = far.methods.map((x) => x.mau.value);
+  check(">3× apart with 4 calibrated signals → low", Math.max(...fp) / Math.min(...fp) > 3 && far.confidence === "low", show(far));
+
+  // calibrated stickiness: DAU of a high-confidence modeled MAU is at most medium
+  const hi = modelScale(row({ play_installs: 5e7, review_per_day: 500, ios_ratings: 1e5 }), cal);
+  check("calibrated stickiness: MAU high, DAU at most medium", hi.mau_confidence === "high" && hi.dau_confidence === "medium", show(hi));
+  // single default method: DAU never above MAU's confidence
+  const lo = modelScale(row({ segment: "nbfc_lending", play_installs: 1e7 }), cal);
+  check("DAU confidence never above MAU confidence", lo.mau_confidence === "medium" && lo.dau_confidence === "medium", show(lo));
 }
 // ---------- no data ----------
 {
   const m = modelScale(row(), cal);
-  check("no data → mau/dau/confidence/above_bar null", m.mau === null && m.dau === null && m.confidence === null && m.above_bar === null && m.methods.length === 0, m);
+  check("no data → mau/dau/confidence/above_bar null", m.mau === null && m.dau === null && m.confidence === null && m.mau_confidence === null && m.dau_confidence === null && m.above_bar === null && m.methods.length === 0, m);
   check("no data → why[] explains", m.why.length >= 1, m.why);
 }
 // ---------- straddling the bar ----------
@@ -166,7 +199,7 @@ check("absurd installs ratio (MAU 10× installs) excluded",
 
   // nothing current at all: the stale figure is still shown, but at low confidence
   const only = modelScale(row({ reported_dau: 1e6, reported_dau_conf: "high", reported_dau_year: 2022 }), cal);
-  check("stale DAU with no signals: still shown, confidence low", only.reported.dau && only.dau!.value === 1e6 && only.confidence === "low", show(only));
+  check("stale DAU with no signals: still shown, MAU and DAU confidence low", only.reported.dau && only.dau!.value === 1e6 && only.confidence === "low" && only.dau_confidence === "low", show(only));
   check("stale DAU with no signals: why[] explains the 3+ year age", only.why.some((w) => /3\+ years old/.test(w)), only.why);
 }
 // ---------- product-scope MAU is a lower bound ----------

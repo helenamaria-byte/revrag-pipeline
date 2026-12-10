@@ -1,10 +1,20 @@
+import { DOWNLOADS_SQL } from "./downloads";
 import { q, one } from "./db";
-import { cagrFromPoints } from "./growth";
+import { cagrFromPoints, companyCagr } from "./growth";
 import { getIcp, getSender } from "./settings";
 import { explainContact, explainEstimate, explainGrowth, explainVerdict } from "./explain";
 import { fmt } from "./qualify";
 import { modeledScaleAll, modeledScaleFor } from "./proxy-data";
 import { deriveReadiness, nextAction, MANUAL_STAGES, Readiness } from "./readiness";
+import { activityFields, evidenceQuality, scoreDetail, supportingEvidence, type EstimateRow } from "./card-fields";
+import { displayNextAction, needsVerification } from "./labels";
+
+/** Columns the card/score helpers need from scale_estimates. */
+const EST_COLS = `id, company_id, metric, value_numeric::float AS value_numeric, proxy_type, confidence, as_of, method_note, source_url, source_title`;
+
+/** as_of of the latest live Play install count: the date the modeled figures were computed from. */
+const modeledAsOf = (est: EstimateRow[]) =>
+  est.filter((e) => e.metric === "installs").sort((a, b) => b.id - a.id)[0]?.as_of ?? null;
 
 const WHY_NOW_SQL = (companyRef: string) => `
   SELECT json_build_object('type', type, 'summary', summary, 'url', url, 'event_date', event_date, 'relevance', relevance, 'workflow', workflow) AS why_now
@@ -39,25 +49,7 @@ function readinessFor(
 
 const REVRAG_THEMES_SQL = `ARRAY['onboarding_kyc','support_unresponsive','loan_status_followup','collections_calls']`;
 
-/**
- * Android downloads per month, measured: the change in Google Play's precise cumulative install count
- * between the oldest and newest daily snapshot in the last 35 days, scaled to 30 days.
- * Only reported once at least 7 days of history exist (Google updates the count in steps).
- */
-const DOWNLOADS_SQL = (companyRef: string) => `
-  SELECT d.from_count, d.to_count, d.from_date, d.to_date,
-         round(extract(epoch FROM d.to_date - d.from_date) / 86400.0, 1)::float AS days,
-         CASE WHEN extract(epoch FROM d.to_date - d.from_date) / 86400.0 >= 7
-              THEN round(GREATEST(d.to_count - d.from_count, 0) / (extract(epoch FROM d.to_date - d.from_date) / 86400.0) * 30)::float
-         END AS per_month
-  FROM (
-    SELECT (array_agg(sn.max_installs::float ORDER BY sn.captured_at ASC))[1] AS from_count,
-           (array_agg(sn.max_installs::float ORDER BY sn.captured_at DESC))[1] AS to_count,
-           min(sn.captured_at) AS from_date, max(sn.captured_at) AS to_date
-    FROM apps ap JOIN app_snapshots sn ON sn.app_id=ap.id
-    WHERE ap.company_id=${companyRef} AND ap.store='play' AND ap.verified_match AND sn.origin='live'
-      AND sn.max_installs IS NOT NULL AND sn.captured_at > now() - interval '35 days'
-  ) d WHERE d.from_count IS NOT NULL`;
+
 
 export async function listCompanies(filter: { segments?: string[]; verdicts?: string[] } = {}) {
   const where: string[] = [];
@@ -72,7 +64,7 @@ export async function listCompanies(filter: { segments?: string[]; verdicts?: st
   }
   const rows = await q(
     `SELECT c.id, c.name, c.segment, c.origin, c.website,
-       ql.verdict, ql.reason, ql.confidence, ql.stickiness_dau_mau::float AS stickiness,
+       ql.verdict, ql.reason, ql.confidence, ql.stickiness_dau_mau::float AS stickiness, ql.mau_bar::float AS mau_bar,
        ql.evidence_class, ql.evidence_scope, ql.stickiness_pair,
        be.value_numeric::float AS mau_value, be.value_band AS mau_band, be.metric AS mau_metric, be.proxy_type AS mau_proxy,
        be.source_url AS mau_source_url, be.as_of AS mau_as_of,
@@ -88,7 +80,8 @@ export async function listCompanies(filter: { segments?: string[]; verdicts?: st
           FROM jsonb_array_elements(ri.themes) t
           WHERE t->>'theme' = ANY(${REVRAG_THEMES_SQL}) AND (t->>'count')::int > 0
           ORDER BY (t->>'count')::int DESC LIMIT 1) AS top_pain,
-       s.total::float AS score_total, s.breakdown->'parts' AS score_breakdown,
+       (SELECT sum((t->>'count')::int)::int FROM jsonb_array_elements(ri.themes) t) AS pain_classified,
+       s.total::float AS score_total, s.breakdown->'parts' AS score_breakdown, s.breakdown AS score_raw,
        d.status AS draft_status, d.subject AS draft_subject, d.body AS draft_body,
        d.id AS draft_id, d.revision AS draft_revision, d.reviewed_at AS draft_reviewed_at, d.use_case AS draft_use_case,
        p.stage
@@ -121,26 +114,64 @@ export async function listCompanies(filter: { segments?: string[]; verdicts?: st
   );
   const ids = rows.map((r) => r.id);
   const pts = ids.length
-    ? await q(`SELECT company_id, year, metric, value_numeric, is_projection FROM growth_points WHERE company_id = ANY($1)`, [ids])
+    ? await q(`SELECT id, company_id, year, metric, value_numeric, is_projection, source_url FROM growth_points WHERE company_id = ANY($1)`, [ids])
     : [];
-  const sender = await getSender();
-  const modeled = await modeledScaleAll().catch(() => new Map());
-  return rows.map(({ review_note, ...r }) => ({
+  // Ids the stored score breakdowns point at (signals, articles), resolved in two small queries.
+  const evIds = (k: string) =>
+    [...new Set(rows.flatMap((r) => ((r.score_raw?.evidence?.[k] ?? []) as unknown[]).map(Number).filter(Number.isFinite)))];
+  const sigIds = evIds("why_now");
+  const artIds = evIds("digital_intent");
+  const [allEst, sigs, arts, sender, modeled, icp] = await Promise.all([
+    ids.length ? q<EstimateRow>(`SELECT ${EST_COLS} FROM scale_estimates WHERE company_id = ANY($1)`, [ids]) : Promise.resolve([] as EstimateRow[]),
+    sigIds.length
+      ? q(`SELECT id, type, summary, url, event_date, detected_at, relevance, origin FROM signals WHERE id = ANY($1)`, [sigIds])
+      : Promise.resolve([]),
+    artIds.length ? q(`SELECT id, title, url, published_at FROM articles WHERE id = ANY($1)`, [artIds]) : Promise.resolve([]),
+    getSender(),
+    modeledScaleAll().catch(() => new Map()),
+    getIcp().catch(() => null),
+  ]);
+  const estBy = new Map<number, EstimateRow[]>();
+  for (const e of allEst) estBy.set(e.company_id!, [...(estBy.get(e.company_id!) ?? []), e]);
+  return rows.map(({ review_note, score_raw, pain_classified, ...r }) => ({
     ...r,
+    top_pain: r.top_pain ? { ...r.top_pain, total: pain_classified ?? null } : null,
     // Compact modeled figures for list views; null when the company reports the figure itself.
     ...(() => {
       const m = modeled.get(r.id);
+      const est = estBy.get(r.id) ?? [];
+      const bar = Number(r.mau_bar) || icp?.mau_bar || 1_000_000;
+      const modeled_mau = m?.mau && !m.reported.mau ? m.mau : null;
+      const fields = activityFields(est, m, modeledAsOf(est));
+      const supporting = supportingEvidence(est, [fields.mau.estimate_id, fields.dau.estimate_id]);
       return {
-        modeled_mau: m?.mau && !m.reported.mau ? m.mau : null,
+        mau_bar: bar,
+        modeled_mau,
         modeled_dau: m?.dau && !m.reported.dau ? m.dau : null,
         modeled_conf: m?.confidence ?? null,
+        mau_field: fields.mau,
+        dau_field: fields.dau,
+        supporting,
+        evidence_quality: evidenceQuality(fields.mau, fields.dau, r.evidence_class ?? null, supporting),
+        needs_verification: needsVerification(r.verdict, modeled_mau?.value, m?.confidence, bar),
+        score_detail: scoreDetail(r.score_total ?? null, score_raw ?? null, {
+          signals: sigs.filter((x) => x.id != null),
+          articles: arts,
+          estimates: est,
+          growth: pts.filter((p) => p.company_id === r.id),
+        }),
       };
     })(),
     cagr: cagrFromPoints(pts.filter((p) => p.company_id === r.id)).cagr,
     review_activity: parseReviewActivity(r.review_per_day ?? null, review_note ?? null),
     draft: r.draft_id ? { id: r.draft_id, status: r.draft_status, revision: r.draft_revision } : null,
     why_now: r.why_now ?? null,
-    ...readinessFor(r, r.contact?.full_name ?? null, r.draft_status ?? null, sender),
+    ...(() => {
+      const rd = readinessFor(r, r.contact?.full_name ?? null, r.draft_status ?? null, sender);
+      const m = modeled.get(r.id);
+      const nv = needsVerification(r.verdict, m?.mau && !m.reported.mau ? m.mau.value : null, m?.confidence, Number(r.mau_bar) || icp?.mau_bar || 1_000_000);
+      return { ...rd, next_action: displayNextAction(r.verdict, nv, rd.next_action) };
+    })(),
   }));
 }
 
@@ -166,7 +197,7 @@ export async function companyDetail(id: number) {
        FROM qualifications WHERE company_id=$1`,
       [id],
     ),
-    q(`SELECT year, metric, value_numeric::float, value_band, source_url, confidence, is_projection, method_note FROM growth_points WHERE company_id=$1 ORDER BY metric, year`, [id]),
+    q(`SELECT id, year, metric, value_numeric::float, value_band, source_url, confidence, is_projection, method_note FROM growth_points WHERE company_id=$1 ORDER BY metric, year`, [id]),
     q(`SELECT id, title, url, publisher, published_at, topic, origin FROM articles WHERE company_id=$1 ORDER BY published_at DESC NULLS LAST`, [id]),
     q(`SELECT id, type, summary, url, event_date, detected_at, origin, relevance, workflow, event_key, supporting_urls FROM signals WHERE company_id=$1 ORDER BY COALESCE(event_date, detected_at::date::text) DESC`, [id]),
     q(`SELECT id, full_name, title, persona, source_url, source_date, linkedin_url, public_activity_note, confidence, source_type, evidence FROM contacts WHERE company_id=$1 ORDER BY id`, [id]),
@@ -223,9 +254,26 @@ export async function companyDetail(id: number) {
   } catch {
     verdictWhy = null;
   }
+  const modeled = await modeledScaleFor(company.id, bar).catch(() => null);
+  const estRows = estimates as EstimateRow[];
+  const fields = activityFields(estRows, modeled, modeledAsOf(estRows));
+  const supporting = supportingEvidence(estRows, [fields.mau.estimate_id, fields.dau.estimate_id]);
+  const modeledMau = modeled?.mau && !modeled.reported.mau ? modeled.mau.value : null;
   return {
     ...ready,
-    modeled: await modeledScaleFor(company.id, bar).catch(() => null),
+    modeled,
+    mau_field: fields.mau,
+    dau_field: fields.dau,
+    supporting,
+    evidence_quality: evidenceQuality(fields.mau, fields.dau, qualification?.evidence_class ?? null, supporting),
+    needs_verification: needsVerification(qualification?.verdict, modeledMau, modeled?.confidence, bar),
+    next_action: displayNextAction(
+      qualification?.verdict,
+      needsVerification(qualification?.verdict, modeledMau, modeled?.confidence, bar),
+      ready.next_action,
+    ),
+    mau_bar: bar,
+    score_detail: score ? scoreDetail(Number(score.total), score.breakdown ?? null, { signals, articles, estimates: estRows, growth }) : null,
     // Only trust the recomputed bullets when they describe the stored decision.
     verdict_why: verdictWhy && verdictWhy.confidence === (qualification?.confidence ?? null) ? verdictWhy.why : null,
     why_now: whyNow?.why_now ?? null,
@@ -236,6 +284,7 @@ export async function companyDetail(id: number) {
     growth: growth.map((g) => ({ ...g, why: explainGrowth(g) })),
     downloads: downloads ?? null,
     feedback: feedback ?? null,
-    cagr: cagrFromPoints(growth).cagr,
+    // same inputs as the score: sourced growth points + reported estimates (e.g. this year's press MAU)
+    cagr: companyCagr(growth, estimates).cagr,
   };
 }

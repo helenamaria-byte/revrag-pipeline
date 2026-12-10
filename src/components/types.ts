@@ -1,7 +1,22 @@
+import type { ActivityField, EvidenceQuality, ScoreDetail, SupportingItem } from "@/lib/card-fields";
+export type { ActivityField, EvidenceQuality, ScoreDetail, ScoreItem, SupportingItem } from "@/lib/card-fields";
+
 export type Verdict = "pass" | "needs_review" | "fail_below_bar" | "fail_no_data";
+
+/** Fixed MAU/DAU slots, supporting evidence and score explanation shared by list rows and the profile. */
+export type CardFields = {
+  mau_field?: ActivityField | null;
+  dau_field?: ActivityField | null;
+  supporting?: SupportingItem[] | null;
+  evidence_quality?: EvidenceQuality | null;
+  /** Modeled MAU reaches the ICP bar but the verdict is not a pass. */
+  needs_verification?: boolean | null;
+  mau_bar?: number | null;
+  score_detail?: ScoreDetail | null;
+};
 export type Conf = "high" | "medium" | "low";
 
-export type CompanyRow = {
+export type CompanyRow = CardFields & {
   id: number;
   name: string;
   segment: string;
@@ -40,7 +55,11 @@ export type CompanyRow = {
   draft_status: string | null;
   stage: string | null;
   contacts_count?: number | null;
-  top_pain?: { theme: string; label: string; share: number } | null;
+  /** total = low-star reviews classified (denominator for count). */
+  top_pain?: { theme: string; label: string; share: number; count?: number; total?: number | null } | null;
+  evidence_class?: string | null;
+  next_action?: string | null;
+  readiness?: { stage: string; blockers: string[] } | null;
   low_star_share?: number | null;
   avg_stars?: number | null;
 };
@@ -86,7 +105,8 @@ export type Draft = {
   updated_at: string | null;
 };
 
-export type CompanyDetail = {
+export type CompanyDetail = CardFields & {
+  next_action?: string | null;
   company: {
     id: number;
     name: string;
@@ -143,7 +163,7 @@ export type CompanyDetail = {
     why?: string[];
   }[];
   cagr: number | string | null;
-  /** Android-only downloads per month measured from daily Play snapshots. */
+  /** Android-only downloads per month measured from Play's precise install count (daily snapshots, or an archived capture as the start point). */
   downloads: {
     per_month: number | null;
     days: number | null;
@@ -151,6 +171,9 @@ export type CompanyDetail = {
     to_count: number | null;
     from_date: string | null;
     to_date: string | null;
+    /** 'archive' when the start point is an Internet Archive capture of the Play page, else 'live'. */
+    from_origin?: "live" | "archive" | null;
+    from_source?: string | null;
   } | null;
   articles: { id: number; title: string; url: string; publisher: string | null; published_at: string | null; topic: string | null; origin: string | null }[];
   signals: { id: number; type: string; summary: string; url: string; event_date: string | null; detected_at: string | null; origin: string | null }[];

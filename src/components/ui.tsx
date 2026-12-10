@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { QUAL_INFO, qualStatus } from "@/lib/labels";
 
 export const btn =
   "inline-flex items-center justify-center gap-1.5 rounded-full px-4 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50";
@@ -93,17 +94,21 @@ export function Badge({ children, tone = "gray", title }: { children: ReactNode;
   );
 }
 
+/** Display labels for stored verdicts (see lib/labels: missing evidence is not a rejection). */
 export const VERDICT_LABEL: Record<string, string> = {
-  pass: "Pass",
-  needs_review: "Needs review",
-  fail_below_bar: "Below bar",
-  fail_no_data: "No public data found",
+  pass: QUAL_INFO.qualified.label,
+  needs_review: QUAL_INFO.needs_review.label,
+  fail_below_bar: QUAL_INFO.below_threshold.label,
+  fail_no_data: QUAL_INFO.insufficient_evidence.label,
 };
 
 export function VerdictBadge({ verdict }: { verdict: string | null | undefined }) {
-  if (!verdict) return <Badge tone="slate">Not run</Badge>;
-  const tone = verdict === "pass" ? "green" : verdict === "needs_review" ? "amber" : verdict === "fail_below_bar" ? "red" : "slate";
-  return <Badge tone={tone}>{VERDICT_LABEL[verdict] ?? verdict}</Badge>;
+  const info = QUAL_INFO[qualStatus(verdict)];
+  return (
+    <Badge tone={info.tone} title={info.explain}>
+      {info.label}
+    </Badge>
+  );
 }
 
 export function ConfBadge({ confidence }: { confidence: string | null | undefined }) {

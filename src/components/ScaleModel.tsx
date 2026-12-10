@@ -50,6 +50,9 @@ export function ModeledScaleCard({ model }: { model: ModeledScale | null | undef
     );
   }
   const bothReported = model.reported.mau && model.reported.dau;
+  // older payloads only carry `confidence` (the MAU one)
+  const mauConf = model.mau_confidence ?? model.confidence;
+  const dauConf = model.dau_confidence ?? model.confidence;
   return (
     <section data-tour="modeled-card" className="unverified rounded-3xl border border-gray-200/70 bg-white p-5 shadow-xs">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -61,12 +64,15 @@ export function ModeledScaleCard({ model }: { model: ModeledScale | null | undef
               : "Estimated from store and engagement signals, calibrated on companies that do report their figures. A range, not a published number."}
           </p>
         </div>
-        <ConfBadge confidence={model.confidence} />
+        <div className="flex flex-wrap items-center gap-3 text-[11px] font-medium text-gray-500">
+          <span className="inline-flex items-center gap-1.5">MAU <ConfBadge confidence={mauConf} /></span>
+          <span className="inline-flex items-center gap-1.5">DAU <ConfBadge confidence={dauConf} /></span>
+        </div>
       </div>
 
       <div className="mt-4 grid gap-3 sm:grid-cols-3">
-        <ModelStat label="Monthly active users" r={model.mau} reported={model.reported.mau} />
-        <ModelStat label="Daily active users" r={model.dau} reported={model.reported.dau} />
+        <ModelStat label="Monthly active users" r={model.mau} reported={model.reported.mau} conf={mauConf} />
+        <ModelStat label="Daily active users" r={model.dau} reported={model.reported.dau} conf={dauConf} />
         <div className="rounded-2xl bg-gray-50 p-4">
           <div className="text-xs font-medium text-gray-500">DAU / MAU used</div>
           <div className="mt-1 text-2xl font-semibold text-gray-900">{Math.round(model.stickiness.value * 100)}%</div>
@@ -88,7 +94,7 @@ export function ModeledScaleCard({ model }: { model: ModeledScale | null | undef
 
       <div className="mt-5 grid gap-5 lg:grid-cols-2">
         <div>
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">Why this confidence</h3>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">Why these confidence levels</h3>
           <WhyList bullets={model.why} className="text-sm" />
         </div>
         <div>
@@ -118,7 +124,7 @@ export function ModeledScaleCard({ model }: { model: ModeledScale | null | undef
   );
 }
 
-function ModelStat({ label, r, reported }: { label: string; r: { value: number; low: number; high: number } | null; reported: boolean }) {
+function ModelStat({ label, r, reported, conf }: { label: string; r: { value: number; low: number; high: number } | null; reported: boolean; conf: string | null | undefined }) {
   return (
     <div className="rounded-2xl bg-gray-50 p-4">
       <div className="flex items-center justify-between gap-2 text-xs font-medium text-gray-500">
@@ -129,6 +135,11 @@ function ModelStat({ label, r, reported }: { label: string; r: { value: number; 
       </div>
       <div className="mt-1 text-2xl font-semibold text-gray-900">{r ? (reported ? fmt(r.value) : `~${fmt(r.value)}`) : "—"}</div>
       {r && !reported && <div className="mt-1 text-[11px] text-gray-500">Range {range(r)}</div>}
+      {r && conf && (
+        <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-gray-500">
+          Confidence <ConfBadge confidence={conf} />
+        </div>
+      )}
     </div>
   );
 }

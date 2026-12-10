@@ -258,8 +258,8 @@ const STEP_INFO: Record<Step, { title: string; does: ReactNode; source: string }
 const VERDICT_TEXT: Record<Verdict, string> = {
   pass: "Clears the MAU bar on the evidence available. Moves on to research.",
   needs_review: "Could clear the bar, but the evidence is partial, stale or conflicting. Moves on to research, but a person must confirm scale before outreach.",
-  fail_below_bar: "The evidence says the company is under the bar. Stops; listed on Rejected with the reason.",
-  fail_no_data: "Nothing public to judge: no matched store app and no sourced figure. Stops; listed on Rejected.",
+  fail_below_bar: "The evidence says the company is under the bar. Stops; listed on Below threshold with the reason.",
+  fail_no_data: "Insufficient evidence: no matched store app and no sourced figure. Not a rejection (scale is unknown, not small); filter Companies by Insufficient evidence, and check the Needs verification flag when the modeled MAU reaches the bar.",
 };
 
 const CLASS_TEXT: Record<EvidenceClass, string> = {
@@ -563,7 +563,7 @@ export default function MethodologyPage() {
               rows={[
                 ["Source type", <>Company-reported starts {baseConfidence("company_reported")}, press-reported {baseConfidence("press_reported")}, analytics estimate {baseConfidence("analytics_estimate")}.</>],
                 ["Age", "2+ years old: low when stored. A verdict resting on a stale figure is always low."],
-                ["Chart rank", `A top-${TOP_N} India Finance rank raises a fresh pass one level (low → medium, medium → high), and lifts a proxy lead from low to medium. It never lifts a stale or below-bar figure, and never qualifies on its own.`],
+                ["Chart rank", `A top-${TOP_N} India Finance rank raises a fresh pass one level (low → medium, medium → high), and lifts a proxy lead from low to medium. It never lifts a stale or below-bar figure, never qualifies on its own, and never raises a modeled MAU or DAU (section 5).`],
                 ["Proxy leads", "Start low; reach medium only with a top chart rank, 50K+ App Store ratings or registered users 5×+ the bar. Never high."],
                 ["Conflict", "A fresh MAU below the bar while Play installs are at least the bar: needs review, low."],
                 ["Install count below the bar", "Fail at medium, not high: users on the web or other apps are not counted."],
@@ -588,16 +588,20 @@ export default function MethodologyPage() {
             <p className={p}>When it is used:</p>
             <Bullets
               items={[
-                "Both MAU and DAU reported: both are shown as-is; the model is only a cross-check. Confidence is the lower of the two.",
-                "Only MAU reported: DAU = MAU × stickiness (DAU/MAU). At most medium; low if stickiness is an uncalibrated default.",
-                "Only DAU reported: MAU = DAU ÷ stickiness, never below DAU. Same confidence rule.",
+                "MAU and DAU each get their own confidence label. A reported figure keeps its source's confidence; a figure derived through stickiness is at most medium, and low when stickiness is an uncalibrated segment default.",
+                "Both MAU and DAU reported: both are shown as-is; the model is only a cross-check.",
+                "Only MAU reported: DAU = MAU × stickiness (DAU/MAU). The MAU keeps its source's confidence; the DAU follows the stickiness rule above.",
+                "Only DAU reported: MAU = DAU ÷ stickiness, never below DAU. The DAU keeps its source's confidence; the MAU follows the stickiness rule.",
                 "Nothing reported: MAU is modeled from the store and user signals below, then DAU = MAU × stickiness. MAU is capped at reported registered users or customers.",
                 "A reported MAU or DAU that is 3+ years old doesn't drive the model when anything current exists; it is mentioned as context and the estimate is built from current signals. If nothing current exists, the old figure is shown at low confidence.",
                 "A recent product-only MAU (one app or channel) is a lower bound: from a medium- or high-confidence source, it raises a modeled company MAU to at least that value. It never replaces a reported company figure.",
               ]}
             />
             <H3 id="modeled-signals">The five signals</H3>
-            <p className={p}>Each signal is turned into MAU with a ratio (MAU per unit of signal). Chart rank is not one of them: it only nudges confidence, never size.</p>
+            <p className={p}>
+              Each signal is turned into MAU with a ratio (MAU per unit of signal). Chart rank is not one of them: it is mentioned as context only and
+              never changes a modeled figure&apos;s size or confidence.
+            </p>
             <Table head={["Signal", "How it becomes MAU"]} rows={METHODS.map((m) => [<span key="m" className="font-medium text-gray-900">{methodLabel(m)}</span>, describeMethod(m)])} />
             <H3 id="calibration">Calibration</H3>
             <Bullets
@@ -635,8 +639,9 @@ export default function MethodologyPage() {
               items={[
                 <><strong>High</strong>: 3 or more signals, every ratio calibrated on at least 3 anchors, and all within 2× of each other.</>,
                 <><strong>Medium</strong>: 2 or more signals within 3× of each other, or a single signal calibrated on 5+ anchors.</>,
-                <><strong>Low</strong>: anything else, such as one signal on a default ratio, or signals more than 3× apart.</>,
-                `A top-100 chart rank raises low to medium (it never changes the size). The company page also says when the range straddles the bar.`,
+                <><strong>Low</strong>: anything else, such as one signal on a default ratio. Signals more than 3× apart are always low: the methods disagree, and nothing else can lift it.</>,
+                "These levels are for the modeled MAU. The modeled DAU (MAU × stickiness) is at most medium and never above the MAU's level; it is low whenever stickiness is an uncalibrated segment default.",
+                "Chart rank never raises a modeled confidence; a top-100 rank is listed only as context. The company page also says when the range straddles the bar.",
               ]}
             />
             <H3 id="modeled-example">Worked example</H3>
@@ -652,8 +657,11 @@ export default function MethodologyPage() {
                 <span className="text-gray-500">
                   (range {fmt(model.mau?.low)}–{fmt(model.mau?.high)})
                 </span>
+                <span className="text-xs text-gray-500">MAU</span>
+                <ConfBadge confidence={model.mau_confidence} />
                 <span className="font-semibold text-gray-900">· DAU ≈ {fmt(model.dau?.value)}</span>
-                <ConfBadge confidence={model.confidence} />
+                <span className="text-xs text-gray-500">DAU</span>
+                <ConfBadge confidence={model.dau_confidence} />
               </div>
               <ul className="mt-3 list-disc space-y-1 pl-5 text-xs leading-relaxed text-gray-600">
                 {model.methods.map((m) => (
@@ -723,9 +731,11 @@ export default function MethodologyPage() {
             <Bullets
               items={[
                 "Yearly history comes from cited reports and press (marked medium), install bands on archived Google Play pages from the Wayback Machine (low: bands are coarse steps), and today's live install band (medium).",
-                "CAGR uses the earliest and latest sourced points of the same metric and the same scope, at least a year apart. Metrics are tried in order: MAU, MTU, registered users, customers, install band. Metrics and scopes are never mixed; projections are never inputs.",
+                "Reported figures on the Overview (e.g. this year's press MAU) are points of the same series, with their date and source, so the Overview and the Growth tab agree.",
+                "A series is one metric and one scope: company-wide MAU, MTU (a figure the source calls monthly transacting users, even if labelled MAU), registered users, customers, one product's figures, or the Play install band. Each is shown separately and never combined.",
+                "The growth rate uses the earliest and latest sourced points of a series, at least a year apart, and is labelled with the real span: “1-yr growth 2025→2026” for one year, “2-yr CAGR 2024→2026” for two. The score uses the first series that has a rate, in order: MAU, MTU, registered users, customers, install band (company-wide first). Projections are never inputs.",
                 `Example: ${fmt(10_000_000)} → ${fmt(20_000_000)} over 2 years is ${pctTxt(cagr(10_000_000, 20_000_000, 2) ?? 0)} a year.`,
-                "Projections for the next two years apply that CAGR to the latest sourced value, only for company-wide series. They are always low and labelled “projection, not a sourced figure”.",
+                "Projections for the next two years apply that rate to the latest sourced point of that same series, only for a company-wide series. They are always low and labelled “projection, not a sourced figure”.",
               ]}
             />
             <H3 id="signals">Buying signals</H3>

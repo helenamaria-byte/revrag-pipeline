@@ -22,6 +22,12 @@
  * active users of one product inside the company, so company MAU ≥ it. It is always mentioned in why[]; when its
  * confidence is medium/high, a MODELED company MAU (point and range) is raised to at least that value. It never
  * changes a reported company MAU and never becomes the company figure.
+ *
+ * Confidence is given separately for MAU and DAU (mau_confidence, dau_confidence; `confidence` = the MAU one):
+ *   - a reported figure keeps its source's confidence;
+ *   - a figure derived through stickiness is at most medium, and low when stickiness is an uncalibrated default;
+ *   - a modeled MAU from signals more than 3× apart is low, full stop;
+ *   - chart rank never raises a modeled confidence (it is mentioned as context only) and never sizes anything.
  */
 import { fmt } from "./qualify";
 
@@ -43,7 +49,7 @@ export type ProxyInput = {
   downloads_per_month: number | null; // measured from ≥7 days of Play snapshots
   review_per_day: number | null; // English Play reviews per day (sampled)
   ios_ratings: number | null;
-  best_rank: number | null; // best India Finance chart rank: confidence nudge only, never a size estimator
+  best_rank: number | null; // best India Finance chart rank: context only, never raises confidence or sizes anything
   product_mau?: number | null; // newest product-scope MAU (product_MAU): a lower bound, never the company figure
   product_mau_conf?: Conf | null;
   product_mau_year?: number; // 0 / undefined if unknown
@@ -71,7 +77,11 @@ export type ModeledScale = {
   reported: { mau: boolean; dau: boolean };
   stickiness: { value: number; basis: StickinessBasis; anchors: number };
   methods: MethodEstimate[];
+  /** MAU confidence (kept as `confidence` for compatibility; same value as mau_confidence). */
   confidence: Conf | null;
+  mau_confidence: Conf | null;
+  /** DAU confidence: low whenever DAU is derived with an uncalibrated default stickiness. */
+  dau_confidence: Conf | null;
   why: string[];
   above_bar: boolean | null;
   /** Reported figures that were too old (3+ years) to drive the model; context only. */
@@ -393,17 +403,30 @@ function stickinessFor(row: ProxyInput, cal: Calibration): { range: Range; basis
   return { range: res.ratio, basis: res.basis, anchors: res.anchors, seen: res.seen };
 }
 
+/** Methods that disagree by more than this are low, whatever else is true. */
+export const MAX_AGREE_SPREAD = 3;
+
 function methodConfidence(ms: MethodEstimate[]): { conf: Conf | null; spread: number } {
   if (!ms.length) return { conf: null, spread: 1 };
   const pts = ms.map((m) => m.mau.value);
   const spread = Math.max(...pts) / Math.min(...pts);
+  if (ms.length >= 2 && spread > MAX_AGREE_SPREAD) return { conf: "low", spread };
   const allCal = ms.every((m) => m.basis !== "default" && m.anchors >= MIN_ANCHORS);
   if (ms.length >= 3 && allCal && spread <= 2) return { conf: "high", spread };
-  if ((ms.length >= 2 && spread <= 3) || (ms.length === 1 && ms[0].anchors >= 5)) return { conf: "medium", spread };
+  if (ms.length >= 2 || ms[0].anchors >= 5) return { conf: "medium", spread };
   return { conf: "low", spread };
 }
 
 const methodList = (ms: MethodEstimate[]) => ms.map((m) => m.label).join(", ");
+
+/** Confidence of a figure derived from another through stickiness: at most medium; low on an uncalibrated default. */
+function derivedConf(from: Conf, basis: StickinessBasis): Conf {
+  return basis === "default" ? "low" : minConf(from, "medium");
+}
+const derivedReason = (basis: StickinessBasis, from: string) =>
+  basis === "default"
+    ? "derived with an uncalibrated default stickiness, so low"
+    : `derived from the ${from} with a stickiness modeled from peers, so at most medium`;
 
 function calibrationBullet(ms: (MethodEstimate & { seen: number })[], segment: string): string {
   const cal = ms.filter((m) => m.basis !== "default");
@@ -493,28 +516,31 @@ export function modelScale(input: ProxyInput, cal: Calibration, bar = 1_000_000)
     return `Cross-check: ${methods.length} store/user signal${methods.length > 1 ? "s" : ""} (${methodList(methods)}) model ≈ ${fmt(Math.round(c.value))} MAU, ${dir} the reported ${label}${k > 3 ? ", so the reported figure may be partial or old" : ""}.`;
   };
   const exact = (v: number): Range => ({ value: v, low: v, high: v });
-  const finish = (mau: Range | null, dau: Range | null, confidence: Conf | null): ModeledScale => {
+  const finish = (mau: Range | null, dau: Range | null, mauConf: Conf | null, dauConf: Conf | null): ModeledScale => {
     let above_bar: boolean | null = null;
     if (mau) {
       above_bar = mau.value >= bar;
       if (mau.low < bar && mau.high >= bar && mau.low !== mau.high)
         why.splice(1, 0, `The range ${rangeTxt(mau)} straddles the ${fmt(bar)} bar; the point estimate is ${above_bar ? "above" : "below"} it.`);
     }
-    if (staleShown && confidence && confidence !== "low") {
-      confidence = "low";
+    if (staleShown && ((mauConf && mauConf !== "low") || (dauConf && dauConf !== "low"))) {
+      if (mauConf) mauConf = "low";
+      if (dauConf) dauConf = "low";
       why.push("Confidence lowered to low: the only figures on file are 3+ years old and no current store signal is available.");
     }
     return {
-      mau: mau && roundR(mau), dau: dau && roundR(dau), reported, stickiness: { ...stickiness, value: sig(stickiness.value) }, methods, confidence,
+      mau: mau && roundR(mau), dau: dau && roundR(dau), reported, stickiness: { ...stickiness, value: sig(stickiness.value) }, methods,
+      confidence: mauConf, mau_confidence: mauConf, dau_confidence: dauConf,
       why: why.filter(Boolean).slice(0, 6), above_bar, stale_reported, product_floor,
     };
   };
 
   // 1. Both reported: show them as-is; methods are only a cross-check.
   if (hasMau && hasDau) {
-    const conf = minConf(row.reported_mau_conf ?? "low", row.reported_dau_conf ?? "low");
+    const mc = row.reported_mau_conf ?? "low";
+    const dc = row.reported_dau_conf ?? "low";
     why.push(`MAU ${fmt(row.reported_mau!)} and DAU ${fmt(row.reported_dau!)} are both reported, shown as-is (not modeled).`);
-    why.push(`Confidence ${conf}: the lower of the two sources' confidence.`);
+    why.push(`MAU confidence ${mc}, DAU confidence ${dc}: each keeps its own source's confidence.`);
     why.push(stickBullet(st, row.segment));
     const fb = floorBullet(false, row.reported_mau!);
     if (fb) why.push(fb);
@@ -522,19 +548,17 @@ export function modelScale(input: ProxyInput, cal: Calibration, bar = 1_000_000)
     if (cc) why.push(cc);
     const s = staleNote("MAU", row.reported_mau_year);
     if (s) why.push(s);
-    return finish(exact(row.reported_mau!), exact(row.reported_dau!), conf);
+    return finish(exact(row.reported_mau!), exact(row.reported_dau!), mc, dc);
   }
 
   // 2. MAU reported, DAU modeled = MAU × stickiness.
   if (hasMau) {
     const mau = row.reported_mau!;
-    let conf: Conf = minConf(row.reported_mau_conf ?? "low", "medium");
-    if (st.basis === "default") conf = "low";
+    const mc: Conf = row.reported_mau_conf ?? "low";
+    const dc = derivedConf(mc, st.basis);
     why.push(`MAU ${fmt(mau)} is reported (shown as-is); DAU is modeled as MAU × stickiness ≈ ${fmt(Math.round(mau * st.range.value))}.`);
     why.push(stickBullet(st, row.segment));
-    why.push(
-      `DAU confidence ${conf}: ${st.basis === "default" ? "stickiness is an uncalibrated default" : "the MAU is reported but stickiness is a segment model, so at most medium"}.`,
-    );
+    why.push(`MAU confidence ${mc} (its source's). DAU confidence ${dc}: ${derivedReason(st.basis, "reported MAU")}.`);
     if (staleContext) why.splice(1, 0, staleContext);
     const fb = floorBullet(false, mau);
     if (fb) why.push(fb);
@@ -542,7 +566,7 @@ export function modelScale(input: ProxyInput, cal: Calibration, bar = 1_000_000)
     if (cc) why.push(cc);
     const s = staleNote("MAU", row.reported_mau_year);
     if (s) why.push(s);
-    return finish(exact(mau), scale(st.range, mau), conf);
+    return finish(exact(mau), scale(st.range, mau), mc, dc);
   }
 
   // 3. Only DAU reported: MAU = DAU / stickiness, and never below DAU.
@@ -553,13 +577,11 @@ export function modelScale(input: ProxyInput, cal: Calibration, bar = 1_000_000)
       low: Math.max(dau, dau / st.range.high),
       high: Math.max(dau, dau / st.range.low),
     });
-    let conf: Conf = minConf(row.reported_dau_conf ?? "low", "medium");
-    if (st.basis === "default") conf = "low";
+    const dc: Conf = row.reported_dau_conf ?? "low";
+    const mc = derivedConf(dc, st.basis);
     why.push(`DAU ${fmt(dau)} is reported; MAU is modeled as DAU ÷ stickiness ≈ ${fmt(Math.round(mau.value))} (range ${rangeTxt(mau)}). MAU is always ≥ DAU.`);
     why.push(stickBullet(st, row.segment));
-    why.push(
-      `MAU confidence ${conf}: ${st.basis === "default" ? "stickiness is an uncalibrated default" : "DAU is reported but stickiness is modeled, so at most medium"}.`,
-    );
+    why.push(`DAU confidence ${dc} (its source's). MAU confidence ${mc}: ${derivedReason(st.basis, "reported DAU")}.`);
     if (staleContext) why.splice(1, 0, staleContext);
     const fb = floorBullet(product_floor?.clamped ?? false);
     if (fb) why.splice(staleContext ? 2 : 1, 0, fb);
@@ -569,7 +591,7 @@ export function modelScale(input: ProxyInput, cal: Calibration, bar = 1_000_000)
     }
     const s = staleNote("DAU", row.reported_dau_year);
     if (s) why.push(s);
-    return finish(mau, exact(dau), conf);
+    return finish(mau, exact(dau), mc, dc);
   }
 
   // 4. Nothing reported: model MAU from signals, DAU = MAU × stickiness.
@@ -577,7 +599,7 @@ export function modelScale(input: ProxyInput, cal: Calibration, bar = 1_000_000)
     why.push("No company-wide MAU or DAU has been reported.");
     if (pm != null) why.push(`${pmName} alone reports ${fmt(pm)} MAU (${input.product_mau_year}): a lower bound on company MAU, not a company figure.`);
     why.push("No store signal (Play installs, downloads, review velocity, iOS ratings) or registered-user count is on file, so no estimate is possible.");
-    return finish(null, null, null);
+    return finish(null, null, null, null);
   }
   let mau = combine(methods);
   const capped = pos(row.registered_users) && mau.value > row.registered_users;
@@ -587,9 +609,8 @@ export function modelScale(input: ProxyInput, cal: Calibration, bar = 1_000_000)
   }
   mau = applyFloor(mau);
   const { conf: base, spread } = methodConfidence(methods);
-  let conf = base!;
-  const bumped = inTop && conf === "low";
-  if (bumped) conf = "medium";
+  const conf = base!;
+  const dauConf = derivedConf(conf, st.basis);
 
   why.push(
     `Modeled, not reported: no ${stale_reported.length ? "current " : ""}company-wide MAU or DAU found. Estimate ≈ ${fmt(Math.round(mau.value))} MAU (range ${rangeTxt(mau)}).`,
@@ -600,7 +621,7 @@ export function modelScale(input: ProxyInput, cal: Calibration, bar = 1_000_000)
   if (context) why.push(context);
   why.push(
     methods.length >= 2
-      ? `${methods.length} independent signals ${spread <= 3 ? `agree within ${spread.toFixed(1)}×` : `are spread ${spread.toFixed(1)}× apart`} (${methodList(methods)}).`
+      ? `${methods.length} independent signals ${spread <= MAX_AGREE_SPREAD ? `agree within ${spread.toFixed(1)}×` : `are spread ${spread.toFixed(1)}× apart`} (${methodList(methods)}).`
       : `Only one signal (${methodList(methods)}), so there is nothing to cross-check it against.`,
   );
   why.push(calibrationBullet(ms, row.segment));
@@ -615,16 +636,16 @@ export function modelScale(input: ProxyInput, cal: Calibration, bar = 1_000_000)
         ? methods[0].basis === "default"
           ? "one signal with an uncalibrated default ratio"
           : `one signal calibrated on only ${methods[0].anchors} anchors (medium needs ≥5)`
-        : `signals spread ${spread.toFixed(1)}× apart (>3×)`;
-  why.push(`Confidence ${base}: ${reason}.${bumped ? ` Raised to medium: ranked #${row.best_rank} in an India Finance chart (rank only nudges confidence, never the size).` : ""}`);
-  if (inTop && !bumped) why.push(`Ranked #${row.best_rank} in an India Finance chart, consistent with a large active base (rank is not used to size).`);
-  why.push(stickBullet(st, row.segment, "DAU = MAU × stickiness. Stickiness"));
+        : `signals spread ${spread.toFixed(1)}× apart (>${MAX_AGREE_SPREAD}×: the methods disagree, so low regardless of anything else)`;
+  why.push(`MAU confidence ${base}: ${reason}.`);
+  why.push(`${stickBullet(st, row.segment, "DAU = MAU × stickiness. Stickiness")} DAU confidence ${dauConf}: ${derivedReason(st.basis, "modeled MAU")}.`);
+  if (inTop) why.push(`Ranked #${row.best_rank} in an India Finance chart: context only. Rank never raises a modeled confidence and is not used to size.`);
   if (capped) why.push(`Capped at the reported ${fmt(row.registered_users!)} registered users/customers (MAU cannot exceed them).`);
   else if (cal.anchors.length) {
     const ys = cal.anchors.map((a) => a.year);
     why.push(`Calibration uses reported figures dated ${Math.min(...ys)}–${Math.max(...ys)}; store signals are the latest snapshots.`);
   }
-  return finish(mau, scale(st.range, mau.value), conf);
+  return finish(mau, scale(st.range, mau.value), conf, dauConf);
 }
 
 /** Convenience: calibrate on all rows, then model each. */

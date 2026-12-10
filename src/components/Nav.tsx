@@ -13,7 +13,7 @@ const MENU: NavLink[] = [
   { href: "/", label: "Dashboard", icon: "dashboard" },
   { href: "/companies", label: "Companies", icon: "companies", tour: "nav-companies" },
   { href: "/shortlist", label: "Shortlist", icon: "star", tour: "nav-shortlist" },
-  { href: "/rejected", label: "Rejected", icon: "x" },
+  { href: "/rejected", label: "Below threshold", icon: "x" },
   { href: "/pipeline", label: "Pipeline", icon: "pipeline", tour: "nav-pipeline" },
   { href: "/alerts", label: "Alerts", icon: "bell" },
   { href: "/icp", label: "ICP", icon: "target" },

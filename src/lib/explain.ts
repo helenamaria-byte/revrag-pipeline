@@ -16,6 +16,7 @@ import {
   type EstimateIn,
   type StoreIn,
 } from "./qualify";
+import { metricOf } from "./growth";
 
 export type { Confidence };
 
@@ -60,6 +61,7 @@ const ESTIMATE_FIXED: Record<string, string[]> = {
 const METRIC_WORD: Record<string, string> = {
   MAU: "monthly active users",
   DAU: "daily active users",
+  MTU: "monthly transacting users",
   users: "registered users",
   customers: "customers",
 };
@@ -140,7 +142,7 @@ export function explainGrowth(p: {
 }): string[] {
   if (p.is_projection)
     return [
-      `${p.year} is a projection from the growth rate (CAGR), not a sourced figure`,
+      `${p.year} is a projection: growth rate applied to the series' latest sourced point, not sourced`,
       "Projections are always low: they assume past growth continues",
     ];
   if (p.metric === "installs_band") {
@@ -157,10 +159,15 @@ export function explainGrowth(p: {
           "Cumulative downloads, not active users",
         ];
   }
+  const metric = metricOf(p);
   return [
-    `${p.year} ${METRIC_WORD[p.metric] ?? p.metric} stated in a cited source (report or press)`,
+    `${p.year} ${METRIC_WORD[metric] ?? metric} stated in a cited source (report or press)`,
     "Medium: sourced, but yearly history is pieced together from different sources",
-    p.metric === "MAU" ? null : "Registered users or customers, not monthly active users",
+    metric === "MAU"
+      ? null
+      : metric === "MTU"
+        ? "Monthly transacting users: a subset of monthly actives, kept as its own series (never mixed with MAU)"
+        : "Registered users or customers, not monthly active users",
   ].filter((x): x is string => !!x);
 }
 

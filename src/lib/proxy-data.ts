@@ -5,24 +5,13 @@
  * product_MAU is passed separately as a lower bound (see "Product lower bound" in ./proxy).
  * Stale (3+ years old) reported MAU / DAU are still loaded: the model decides to ignore them and says so in why[].
  */
+import { DOWNLOADS_SQL } from "./downloads";
 import { q } from "./db";
 import { getIcp } from "./settings";
 import { yearOf, productScope, type Confidence } from "./qualify";
 import { buildCalibration, modelScale, type ModeledScale, type ProxyInput } from "./proxy";
 
-/** Same rule as DOWNLOADS_SQL in queries.ts (copied to avoid an import cycle), restricted to verified live Play apps. */
-const DOWNLOADS_SQL = `
-  SELECT CASE WHEN extract(epoch FROM d.to_date - d.from_date) / 86400.0 >= 7
-              THEN round(GREATEST(d.to_count - d.from_count, 0) / (extract(epoch FROM d.to_date - d.from_date) / 86400.0) * 30)::float
-         END AS per_month
-  FROM (
-    SELECT (array_agg(sn.max_installs::float ORDER BY sn.captured_at ASC))[1] AS from_count,
-           (array_agg(sn.max_installs::float ORDER BY sn.captured_at DESC))[1] AS to_count,
-           min(sn.captured_at) AS from_date, max(sn.captured_at) AS to_date
-    FROM apps ap JOIN app_snapshots sn ON sn.app_id=ap.id
-    WHERE ap.company_id=c.id AND ap.store='play' AND ap.verified_match AND sn.origin='live'
-      AND sn.max_installs IS NOT NULL AND sn.captured_at > now() - interval '35 days'
-  ) d WHERE d.from_count IS NOT NULL`;
+const DOWNLOADS = DOWNLOADS_SQL("c.id");
 
 const SIGNALS_SQL = `
   SELECT c.id AS company_id, c.segment,
@@ -36,7 +25,7 @@ const SIGNALS_SQL = `
      WHERE ap.company_id=c.id AND ap.store='play' AND ap.verified_match AND sn.origin='live' ORDER BY sn.captured_at DESC LIMIT 1) pa ON true
   LEFT JOIN LATERAL (SELECT sn.ratings_count::float AS ratings FROM apps ap JOIN app_snapshots sn ON sn.app_id=ap.id
      WHERE ap.company_id=c.id AND ap.store='ios' AND ap.verified_match AND sn.origin='live' ORDER BY sn.captured_at DESC LIMIT 1) ia ON true
-  LEFT JOIN LATERAL (${DOWNLOADS_SQL}) dl ON true
+  LEFT JOIN LATERAL (${DOWNLOADS}) dl ON true
   ORDER BY c.id`;
 
 const REPORTED_SQL = `
