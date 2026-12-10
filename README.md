@@ -68,6 +68,8 @@ These rules are enforced in code and checked by `npm run verify`.
 - **No LinkedIn scraping.** A LinkedIn URL is stored only if it appears as a public result in grounded search.
 - **No email is sent.** Drafts move `draft → approved → sent_manually`; there is no SMTP code. You can copy a draft or open it in Gmail compose.
 
+> **Open mode:** if `APP_PASSWORD` is not set, the app needs no login. Anyone with the URL can then see contacts and run the pipeline on your Gemini quota. Cron routes stay protected by `CRON_SECRET`.
+
 ## Setup (local)
 
 You need Node.js 20+ and npm.

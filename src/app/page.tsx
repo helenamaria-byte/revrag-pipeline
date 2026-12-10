@@ -202,7 +202,7 @@ export default function Dashboard() {
             <div className="flex flex-wrap gap-2">
               {(["db", "gemini", "gmail", "auth"] as const).map((k) => {
                 const ok = status?.[k] ?? false;
-                const label = { db: "Database", gemini: "Gemini", gmail: "Gmail (Alerts)", auth: "Auth" }[k];
+                const label = { db: "Database", gemini: "Gemini", gmail: "Gmail (Alerts)", auth: "Login" }[k];
                 return (
                   <span
                     key={k}
